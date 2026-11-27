@@ -180,13 +180,6 @@ class ReleaseWizard {
         this.gameFontSelect(),
       ]),
       this.gameFontPreview(),
-      el("p", {
-        class: "muted",
-        text: t(
-          "ReleaseScreen",
-          "The game's text is drawn in this font, into the game or from beside it.",
-        ),
-      }),
       canBuild(this.engine(), this.gameFont)
         ? null
         : el("p", {
@@ -307,10 +300,6 @@ class ReleaseWizard {
     const figures = checkFigures(this.unitCounts);
     const shown = (key) => (figures ? String(figures[key]) : "--");
     return [
-      el("p", {
-        class: "page-description",
-        text: t("ReleaseScreen", "Confirm what is about to be packaged."),
-      }),
       el("div", { class: "metric-grid" }, [
         summaryRow(t("ReleaseScreen", "Engine"), project.engine ?? "--"),
         summaryRow(t("ReleaseScreen", "Text units"), shown("total")),
@@ -335,15 +324,6 @@ class ReleaseWizard {
     const { t } = this.ctx;
     const livemaker = this.engine() === "livemaker";
     return [
-      el("p", {
-        class: "page-description",
-        text: t(
-          "ReleaseScreen",
-          livemaker
-            ? "Builds a patch that compiles the translation when players apply it to their original game."
-            : "Builds a patch that installs the translation when players apply it to their original game.",
-        ),
-      }),
       livemaker ? this.gameFontField() : null,
       el("p", { class: "muted mono", text: t("ReleaseScreen", "Output: dist/<timestamp>/") }),
       livemaker ? this.advancedSettings() : null,
@@ -410,10 +390,7 @@ class ReleaseWizard {
       pathField(t, "Patch for players: {path}", result.patcher),
       el("p", {
         class: "muted",
-        text: t(
-          "ReleaseScreen",
-          "Players apply this patch to their original game and restore the original with the same patch.",
-        ),
+        text: t("ReleaseScreen", "The same patch restores the original game."),
       }),
     ];
   }
@@ -424,11 +401,9 @@ class ReleaseWizard {
       result.qa_issues
         ? el("p", {
             class: "muted",
-            text: t(
-              "ReleaseScreen",
-              "Quality checks found {count} thing(s) to look at. The build goes ahead regardless; the quality check screen lists them all.",
-              { count: result.qa_issues },
-            ),
+            text: t("ReleaseScreen", "Quality checks found {count} thing(s) to look at.", {
+              count: result.qa_issues,
+            }),
           })
         : null,
       result.proxy_repaired

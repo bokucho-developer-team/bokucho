@@ -300,7 +300,7 @@ function paletteNotice(model, tr) {
     return tr("Colors are constrained to grayscale for this image mode.");
   }
   if (model.paletteLocked) return tr("Colors are constrained to the source palette for this image mode.");
-  return tr("Left-click selects the primary color; right-click selects the secondary color.");
+  return "";
 }
 
 function readInteger(input, fallback) {
@@ -1405,6 +1405,7 @@ class ColorControls {
     this.grid.replaceChildren(...model.palette.map((raw) => this.swatch(raw)));
     this.addButton.disabled = model.paletteLocked;
     this.notice.textContent = paletteNotice(model, tr);
+    this.notice.hidden = !this.notice.textContent;
   }
 
   swatch(raw) {

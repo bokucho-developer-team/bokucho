@@ -293,10 +293,7 @@ class ConnectionDialog {
       field(
         t("ModelSettings", "API keys"),
         this.apiKey,
-        t(
-          "ModelSettings",
-          "Adds a key. Several are used in parallel, each with its own quota.",
-        ),
+        t("ModelSettings", "Several keys run in parallel, each with its own quota."),
       ),
       field(t("ModelSettings", "Model name"), this.picker.element),
       el("div", { class: "model-fetch-row" }, [this.credentialHint, this.clearKeysButton]),
@@ -464,10 +461,7 @@ class LimitsDialog {
       el("div", { class: "limit-field-grid" }, this.fields()),
       el("p", {
         class: "field-hint",
-        text: t(
-          "ModelSettings",
-          "Token counts come from tiktoken, an estimate for providers with their own tokenizer.",
-        ),
+        text: t("ModelSettings", "Token counts are estimates for providers with their own tokenizer."),
       }),
       this.error,
       el("div", { class: "modal-actions" }, [
@@ -494,11 +488,7 @@ class LimitsDialog {
         this.batchSize,
         t("ModelSettings", "0 leaves the token budget in charge."),
       ),
-      field(
-        t("ModelSettings", "Preceding lines as context"),
-        this.contextUnits,
-        t("ModelSettings", "Sent read-only so a task starting mid-scene has continuity."),
-      ),
+      field(t("ModelSettings", "Preceding lines as context"), this.contextUnits),
       field(
         t("ModelSettings", "Concurrent requests per key"),
         this.concurrency,

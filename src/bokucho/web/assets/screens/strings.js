@@ -731,7 +731,7 @@ class UnitAsset {
     if (!this.regions.length) return;
     this.translationHint.textContent = this.ctx.t(
       "UnitEditor",
-      "{count} BBox regions. Translate processes image units too; keep one target line per BBox in this order.",
+      "{count} BBox regions. One target line per BBox, in this order.",
       { count: this.regions.length },
     );
     this.translationHint.hidden = false;

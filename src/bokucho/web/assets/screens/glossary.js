@@ -36,37 +36,22 @@ export function mount(container, ctx) {
   };
 }
 
-// Names each column, with what it does on hover. It scrolls with the rows,
+// Names each column. It scrolls with the rows,
 // pinned at the top, so it lines up with them under the scrollbar gutter.
 function columnHeader(t) {
   const headerCell = (cls, label, help) =>
     el("span", { class: `glossary-head-cell ${cls}`, text: label, title: help });
   return el("div", { class: "glossary-row glossary-head", role: "presentation" }, [
-    headerCell("", t("Glossary", "Source"), t("Glossary", "The term as it appears in the game's text.")),
-    headerCell(
-      "",
-      t("Glossary", "Target"),
-      t("Glossary", "How the term is translated. Click to edit."),
-    ),
-    headerCell(
-      "",
-      t("Glossary", "Note"),
-      t("Glossary", "A note for you. The translator works from Source and Target only."),
-    ),
+    headerCell("", t("Glossary", "Source")),
+    headerCell("", t("Glossary", "Target")),
+    headerCell("", t("Glossary", "Note"), t("Glossary", "Not sent to the translator.")),
     el("div", { class: "glossary-right" }, [
       headerCell(
         "glossary-origin-col",
         t("Glossary", "Scope"),
-        t(
-          "Glossary",
-          "Project terms belong to this project; global terms are shared by every project. A struck-out global term is overridden by a project term with the same source.",
-        ),
+        t("Glossary", "A project term overrides a global term with the same source."),
       ),
-      headerCell(
-        "glossary-hits",
-        t("Glossary", "Count"),
-        t("Glossary", "How many times the term appears in this project's text."),
-      ),
+      headerCell("glossary-hits", t("Glossary", "Count")),
       el("span", { class: "glossary-delete-col" }),
     ]),
   ]);
@@ -115,10 +100,7 @@ class GlossaryTable {
         class: "btn",
         type: "button",
         text: t("Glossary", "Read the script for names"),
-        title: t(
-          "Glossary",
-          "Settles one rendering per proper noun before translating. Terms already in the table keep their rendering.",
-        ),
+        title: t("Glossary", "Terms already in the table keep their rendering."),
         onClick: () => this.ctx.startJob("glossary"),
       }),
       el("button", {
@@ -131,14 +113,7 @@ class GlossaryTable {
   }
 
   statusBar() {
-    return el("footer", { class: "glossary-status" }, [
-      this.countLabel,
-      el("span", { class: "spacer" }),
-      el("span", {
-        class: "glossary-hint",
-        text: this.ctx.t("Glossary", "Terms are underlined in the source column of the string list."),
-      }),
-    ]);
+    return el("footer", { class: "glossary-status" }, [this.countLabel]);
   }
 
   projectLang(key) {

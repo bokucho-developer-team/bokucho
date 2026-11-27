@@ -75,7 +75,7 @@ export function mount(container, ctx) {
   const signalsPanel = panel(t("Overview", "Project signals"));
   const empty = el("p", {
     class: "overview-empty",
-    text: t("Overview", "No text has been extracted yet. Configure the game path to begin."),
+    text: t("Overview", "No text has been extracted yet."),
   });
   const grid = el("div", { class: "overview-grid" }, [
     filesPanel.element,

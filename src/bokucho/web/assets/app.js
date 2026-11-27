@@ -680,10 +680,7 @@ dom.jobHistoryButton.addEventListener("click", () => setJobExpanded(!jobExpanded
 // -- conflict dialog -------------------------------------------------------
 
 function showConflict(event) {
-  dom.conflictDescription.textContent = t(
-    "ConflictDialog",
-    "The file changed outside Bokucho. Choose which draft to keep.",
-  );
+  dom.conflictDescription.textContent = t("ConflictDialog", "The file changed outside Bokucho.");
   dom.conflictIdentity.textContent = `${event.file} / ${event.unit_id}`;
   // index.html ships both buttons empty; their labels only exist here.
   dom.conflictAcceptDisk.textContent = t("ConflictDialog", "Use disk value");

@@ -1127,26 +1127,6 @@ html[data-nav-expanded="true"] .nav-divider {
   background: currentColor;
 }
 
-.translation-dashboard-idle {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  max-width: 68ch;
-  padding: 16px 20px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-}
-
-.translation-dashboard-idle p {
-  margin: 0;
-}
-
-.translation-dashboard-idle .btn {
-  margin-top: 4px;
-}
-
 .translation-dashboard-primary,
 .translation-dashboard-secondary {
   display: grid;
@@ -5749,20 +5729,8 @@ mark.replace-new {
   color: var(--text-muted);
 }
 
-.glossary-status .spacer {
-  flex: 1;
-}
-
 .glossary-count {
   color: var(--text);
-  white-space: nowrap;
-}
-
-.glossary-hint {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-faint);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

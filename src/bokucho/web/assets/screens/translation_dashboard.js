@@ -66,30 +66,13 @@ function dashboardHead(t, status, activeInterface) {
 }
 
 function idlePanel(ctx, activeInterface) {
-  const { t } = ctx;
-  return el("div", { class: "translation-dashboard-idle" }, [
-    el("p", {
-      text: t(
-        "TranslationDashboard",
-        "Once a run starts, progress, elapsed time and ETA, token usage, throughput and failed units update here live.",
-      ),
-    }),
-    el("p", {
-      class: "muted",
-      text: t(
-        "TranslationDashboard",
-        "Start translates the lines that are still untranslated. Reviewed lines are never changed.",
-      ),
-    }),
-    activeInterface === null
-      ? el("button", {
-          class: "btn",
-          type: "button",
-          text: t("TranslationDashboard", "Choose translation interface"),
-          onclick: () => ctx.navigate("model"),
-        })
-      : null,
-  ]);
+  if (activeInterface !== null) return null;
+  return el("button", {
+    class: "btn",
+    type: "button",
+    text: ctx.t("TranslationDashboard", "Choose translation interface"),
+    onclick: () => ctx.navigate("model"),
+  });
 }
 
 function progressCard(t, run, status) {
@@ -286,13 +269,6 @@ class TranslationDashboard {
         el("h1", {
           class: "page-title",
           text: t("TranslationDashboard", "Translation dashboard"),
-        }),
-        el("p", {
-          class: "page-description",
-          text: t(
-            "TranslationDashboard",
-            "Live performance and provider usage for the current translation run.",
-          ),
         }),
       ]),
       el("div", { class: "translation-dashboard-actions" }, [

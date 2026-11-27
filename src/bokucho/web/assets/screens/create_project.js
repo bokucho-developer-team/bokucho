@@ -88,7 +88,6 @@ function createProjectFields(ctx) {
   const destinationPicker = createDirectoryPicker(ctx, {
     id: "projectDestination",
     label: t("CreateProject", "Destination"),
-    placeholder: t("CreateProject", "Select the project destination folder"),
     browseText: t("CreateProject", "Browse"),
     onError: showError,
   });
@@ -108,7 +107,6 @@ function createProjectFields(ctx) {
   const gamePicker = createDirectoryPicker(ctx, {
     id: "gamePath",
     label: t("CreateProject", "Game path"),
-    placeholder: t("CreateProject", "Select the game executable"),
     browseText: t("CreateProject", "Browse"),
     files: true,
     onError: showError,

@@ -11,7 +11,6 @@
     <name>Launcher</name>
     <message><source>Create project</source><translation>建立專案</translation></message>
     <message><source>Projects</source><translation>專案</translation></message>
-    <message><source>Create or resume a translation workspace.</source><translation>建立或繼續翻譯工作區。</translation></message>
     <message><source>Open folder</source><translation>開啟資料夾</translation></message>
     <message><source>Project folder path</source><translation>專案資料夾路徑</translation></message>
     <message><source>Browse</source><translation>瀏覽</translation></message>
@@ -33,14 +32,12 @@
     <message><source>Target language</source><translation>目標語言</translation></message>
     <message><source>Engine</source><translation>遊戲引擎</translation></message>
     <message><source>Browse</source><translation>瀏覽</translation></message>
-    <message><source>Select the project destination folder</source><translation>選擇專案目的資料夾</translation></message>
     <message><source>Create project</source><translation>建立專案</translation></message>
     <message><source>Destination, name, languages, and engine are required.</source><translation>必須填寫專案位置、名稱、語言與引擎。</translation></message>
     <message><source>Cancel</source><translation>取消</translation></message>
     <message><source>Game path</source><translation>遊戲路徑</translation></message>
     <message><source>Detected {engine} ({confidence})</source><translation>偵測到 {engine}（信心 {confidence}）</translation></message>
     <message><source>No supported engine found there — set the engine manually.</source><translation>在該位置找不到支援的引擎——請手動設定引擎。</translation></message>
-    <message><source>Select the game executable</source><translation>選擇遊戲執行檔</translation></message>
   </context>
   <context>
     <name>MainWindow</name>
@@ -58,7 +55,6 @@
   <context>
     <name>Prompts</name>
     <message><source>Prompts</source><translation>提示詞</translation></message>
-    <message><source>The instruction sent with every batch. Built-in wordings are read-only.</source><translation>每個批次都會送出的指示。內建措辭為唯讀。</translation></message>
     <message><source>Library</source><translation>提示詞庫</translation></message>
     <message><source>New prompt</source><translation>新增提示詞</translation></message>
     <message><source>Edit prompt</source><translation>編輯提示詞</translation></message>
@@ -95,7 +91,6 @@
   <context>
     <name>OcrSettings</name>
     <message><source>OCR settings</source><translation>OCR 設定</translation></message>
-    <message><source>PP-OCRv6 detects text, then recognizes accepted regions.</source><translation>PP-OCRv6 會先定位文字，再辨識通過門檻的區塊。</translation></message>
     <message><source>Loading OCR settings...</source><translation>正在載入 OCR 設定...</translation></message>
     <message><source>Fixed PP-OCRv6 pipeline</source><translation>固定的 PP-OCRv6 流程</translation></message>
     <message><source>Model</source><translation>模型</translation></message>
@@ -152,7 +147,7 @@
     <message><source>Release ready</source><translation>可發行</translation></message>
     <message><source>Release ready with {count} finding(s) to look at</source><translation>可發行（有 {count} 項品質發現待查看）</translation></message>
     <message><source>Release blocked by {count} matched value(s)</source><translation>發行被 {count} 個比對字串阻擋</translation></message>
-    <message><source>No text has been extracted yet. Configure the game path to begin.</source><translation>尚未擷取任何文字。請先設定遊戲路徑。</translation></message>
+    <message><source>No text has been extracted yet.</source><translation>尚未擷取任何文字。</translation></message>
     <message><source>QA not run</source><translation>尚未執行品質檢查</translation></message>
     <message><source>{count} unit(s) are untranslated and ship as original text.</source><translation>還有 {count} 個單元未翻譯，會以原文出貨。</translation></message>
     <message><source>{source} -&gt; {target} / {engine}</source><translation>{source} → {target} / {engine}</translation></message>
@@ -166,7 +161,6 @@
     <message><source>Requests</source><translation>請求次數</translation></message>
     <message><source>Translation dashboard</source><translation>翻譯儀表板</translation></message>
     <message><source>Current run</source><translation>目前執行</translation></message>
-    <message><source>Live performance and provider usage for the current translation run.</source><translation>顯示目前翻譯執行的即時效能與供應商用量。</translation></message>
     <message><source>Open translation queue</source><translation>開啟翻譯佇列</translation></message>
     <message><source>Running</source><translation>執行中</translation></message>
     <message><source>Completed</source><translation>已完成</translation></message>
@@ -199,8 +193,6 @@
     <message><source>Cached input</source><translation>快取輸入</translation></message>
     <message><source>Parallel lanes</source><translation>平行通道</translation></message>
     <message><source>Current file: {file}</source><translation>目前檔案：{file}</translation></message>
-    <message><source>Once a run starts, progress, elapsed time and ETA, token usage, throughput and failed units update here live.</source><translation>開始翻譯後，這裡會即時顯示翻譯進度、執行時間、ETA、Token 消耗量、翻譯速度和失敗單元。</translation></message>
-    <message><source>Start translates the lines that are still untranslated. Reviewed lines are never changed.</source><translation>按「開始」只會翻譯尚未翻譯的條目，已校對的條目不會被更動。</translation></message>
     <message><source>Choose translation interface</source><translation>選擇翻譯介面</translation></message>
   </context>
   <context>
@@ -334,7 +326,7 @@
     <message><source>History</source><translation>歷史</translation></message>
     <message><source>Memory</source><translation>記憶</translation></message>
     <message><source>Glossary</source><translation>詞彙</translation></message>
-    <message><source>{count} BBox regions. Translate processes image units too; keep one target line per BBox in this order.</source><translation>{count} 個 BBox。圖片文字也會由「翻譯」處理；請依目前順序讓每個 BBox 對應一行譯文。</translation></message>
+    <message><source>{count} BBox regions. One target line per BBox, in this order.</source><translation>{count} 個 BBox。依目前順序，每個 BBox 對應一行譯文。</translation></message>
     <message><source>Edit picture and BBoxes</source><translation>編輯圖片與 BBox</translation></message>
       <message>
         <source>Unit ID</source>
@@ -412,10 +404,8 @@
     <message><source>Project settings</source><translation>專案設定</translation></message>
     <message><source>Project details</source><translation>專案詳細資料</translation></message>
     <message><source>Game path</source><translation>遊戲路徑</translation></message>
-    <message><source>Select the game executable</source><translation>選擇遊戲執行檔</translation></message>
     <message><source>Ren'Py SDK</source><translation>Ren'Py SDK</translation></message>
     <message><source>Empty uses the application's Ren'Py SDK</source><translation>留空時使用應用程式設定的 Ren'Py SDK</translation></message>
-    <message><source>Select the Ren'Py SDK folder</source><translation>選擇 Ren'Py SDK 資料夾</translation></message>
     <message><source>Appearance</source><translation>外觀</translation></message>
     <message><source>Theme</source><translation>主題</translation></message>
     <message><source>Dark</source><translation>深色</translation></message>
@@ -433,13 +423,12 @@
   <context>
     <name>ModelSettings</name>
     <message><source>Preceding lines as context</source><translation>作為上下文的前文句數</translation></message>
-    <message><source>Sent read-only so a task starting mid-scene has continuity.</source><translation>以唯讀方式送出，讓從場景中間開始的任務保有連貫性。</translation></message>
     <message><source>Concurrent requests per key</source><translation>每把金鑰的併發請求數</translation></message>
     <message><source>Multiplied by the number of keys; RPM and TPM still apply.</source><translation>總數為此值乘以金鑰數；仍受 RPM 與 TPM 限制。</translation></message>
     <message><source>Tokens per request</source><translation>每個請求的 token 上限</translation></message>
     <message><source>A sentence stays whole; 0 sets no budget.</source><translation>同一句保持完整；0 表示不設上限。</translation></message>
     <message><source>0 leaves the token budget in charge.</source><translation>0 表示交由 token 上限決定。</translation></message>
-    <message><source>Token counts come from tiktoken, an estimate for providers with their own tokenizer.</source><translation>token 數由 tiktoken 計算，對於自有分詞器的供應商僅為估計值。</translation></message>
+    <message><source>Token counts are estimates for providers with their own tokenizer.</source><translation>自有分詞器的供應商，token 數僅為估計值。</translation></message>
     <message><source>Base URL</source><translation>Base URL</translation></message>
     <message><source>Model</source><translation>模型</translation></message>
     <message><source>Active interface</source><translation>使用中的介面</translation></message>
@@ -459,7 +448,7 @@
     <message><source>Interface name</source><translation>介面名稱</translation></message>
     <message><source>API keys</source><translation>API Key</translation></message>
     <message><source>One key per line, or separated by commas</source><translation>每行一把，或用逗號分隔</translation></message>
-    <message><source>Adds a key. Several are used in parallel, each with its own quota.</source><translation>新增一把金鑰。多把會並行使用，各自有獨立配額。</translation></message>
+    <message><source>Several keys run in parallel, each with its own quota.</source><translation>多把金鑰會並行使用，各自有獨立配額。</translation></message>
     <message><source>Clear keys</source><translation>清除金鑰</translation></message>
     <message><source>Model name</source><translation>模型名稱</translation></message>
     <message><source>Type a model name</source><translation>手動輸入模型名稱</translation></message>
@@ -482,7 +471,7 @@
   <context>
     <name>Glossary</name>
     <message><source>Read the script for names</source><translation>從劇本讀取專有名詞</translation></message>
-    <message><source>Settles one rendering per proper noun before translating. Terms already in the table keep their rendering.</source><translation>翻譯前先為每個專有名詞定下一個譯名。表中既有的詞維持原譯名。</translation></message>
+    <message><source>Terms already in the table keep their rendering.</source><translation>表中既有的詞維持原譯名。</translation></message>
     <message><source>Glossary</source><translation>詞彙表</translation></message>
     <message><source>Source</source><translation>來源文字</translation></message>
     <message><source>Target</source><translation>目標譯文</translation></message>
@@ -495,17 +484,13 @@
     <message><source>Occurrences</source><translation>出現次數</translation></message>
     <message><source>Delete the term {source}?</source><translation>要刪除詞彙「{source}」嗎？</translation></message>
     <message><source>{count} terms</source><translation>{count} 個詞彙</translation></message>
-    <message><source>Terms are underlined in the source column of the string list.</source><translation>詞彙會在字串清單的原文欄以底線標示。</translation></message>
     <message><source>project</source><translation>專案</translation></message>
     <message><source>global</source><translation>全域</translation></message>
     <message><source>shadowed</source><translation>被覆蓋</translation></message>
-    <message><source>The term as it appears in the game's text.</source><translation>遊戲文字中出現的原文詞彙。</translation></message>
-    <message><source>How the term is translated. Click to edit.</source><translation>這個詞彙的譯法。點一下即可編輯。</translation></message>
-    <message><source>A note for you. The translator works from Source and Target only.</source><translation>給自己看的備註。翻譯模型只讀來源文字與目標譯文。</translation></message>
+    <message><source>Not sent to the translator.</source><translation>不會送給翻譯模型。</translation></message>
     <message><source>Scope</source><translation>範圍</translation></message>
-    <message><source>Project terms belong to this project; global terms are shared by every project. A struck-out global term is overridden by a project term with the same source.</source><translation>「專案」詞彙只用於這個專案；「全域」詞彙所有專案共用。加刪除線的全域詞彙，表示被同一原文的專案詞彙覆蓋。</translation></message>
+    <message><source>A project term overrides a global term with the same source.</source><translation>同一原文的專案詞彙會覆蓋全域詞彙。</translation></message>
     <message><source>Count</source><translation>次數</translation></message>
-    <message><source>How many times the term appears in this project's text.</source><translation>這個詞彙在本專案文字中出現的次數。</translation></message>
   </context>
   <context>
     <name>GlossaryModel</name>
@@ -524,12 +509,11 @@
     <message><source>Download and scan</source><translation>下載並掃描</translation></message>
     <message><source>Rendering needs a one-time {size} download before this run. Continue?</source><translation>排版在本次執行前需要一次性下載 {size}。要繼續嗎？</translation></message>
     <message><source>Download and render</source><translation>下載並排版</translation></message>
-    <message><source>Reading text from every image — this takes a while.</source><translation>正在辨識每張圖片的文字，需要一段時間。</translation></message>
+    <message><source>Reading text from every image.</source><translation>正在辨識每張圖片的文字。</translation></message>
     <message><source>Live preview</source><translation>即時預覽</translation></message>
     <message><source>Open editor</source><translation>開啟編輯器</translation></message>
     <message><source>Preview unavailable: {error}</source><translation>無法預覽：{error}</translation></message>
     <message><source>Preview unavailable: this image format cannot be shown.</source><translation>無法預覽：不支援這種圖片格式。</translation></message>
-    <message><source>Select an image to preview and edit.</source><translation>選取圖片以預覽及編輯。</translation></message>
     <message><source>{width} x {height} / {mode} / {format}&#10;{path}</source><translation>{width} x {height} / {mode} / {format}&#10;{path}</translation></message>
     <message><source>Images</source><translation>圖片</translation></message>
     <message><source>Image inventory</source><translation>圖片清單</translation></message>
@@ -553,7 +537,7 @@
     <message><source>Default ({name})</source><translation>預設（{name}）</translation></message>
     <message><source>Default</source><translation>預設</translation></message>
     <message><source>Loading fonts…</source><translation>讀取字型中…</translation></message>
-    <message><source>This project already holds a scan. Carry on from where it stopped, or scan every image again?</source><translation>這個專案已經有掃描結果。要從中斷的地方繼續，還是重新掃描每一張圖片？</translation></message>
+    <message><source>This project already holds a scan.</source><translation>這個專案已經有掃描結果。</translation></message>
     <message><source>Carry on</source><translation>繼續</translation></message>
     <message><source>Scan again</source><translation>全部重新掃描</translation></message>
     <message><source>Carrying on from where the last scan stopped.</source><translation>從上次中斷的地方繼續掃描。</translation></message>
@@ -689,16 +673,13 @@
   </context>
   <context>
     <name>ReleaseScreen</name>
-    <message><source>Builds a patch that compiles the translation when players apply it to their original game.</source><translation>製作補丁；玩家套用到原版遊戲時，才會編譯譯文並重新封裝。</translation></message>
-    <message><source>Builds a patch that installs the translation when players apply it to their original game.</source><translation>製作補丁；玩家套用到原版遊戲時，才會安裝譯文。</translation></message>
-    <message><source>Players apply this patch to their original game and restore the original with the same patch.</source><translation>玩家將補丁套用到原版遊戲，之後可用同一個補丁還原。</translation></message>
+    <message><source>The same patch restores the original game.</source><translation>同一個補丁也能還原原版遊戲。</translation></message>
     <message><source>Release</source><translation>發行</translation></message>
     <message><source>Steps</source><translation>步驟</translation></message>
     <message><source>Step {step} of {total}</source><translation>第 {step} 步，共 {total} 步</translation></message>
     <message><source>Choose a font</source><translation>選擇字型</translation></message>
     <message><source>Game text font</source><translation>遊戲文字字型</translation></message>
     <message><source>Loading fonts…</source><translation>讀取字型中…</translation></message>
-    <message><source>The game's text is drawn in this font, into the game or from beside it.</source><translation>遊戲的文字會用這個字型畫出來：畫進遊戲，或放在遊戲旁載入。</translation></message>
     <message><source>No translated lines to preview the font with yet.</source><translation>還沒有可以用來預覽字型的譯文。</translation></message>
     <message><source>This font cannot be previewed here.</source><translation>這個字型無法在這裡預覽。</translation></message>
     <message><source>Font preview</source><translation>字型預覽</translation></message>
@@ -720,7 +701,6 @@
     <message><source>Building...</source><translation>構建中…</translation></message>
     <message><source>Build again</source><translation>再構建一次</translation></message>
     <message><source>No project is open.</source><translation>目前沒有開啟的專案。</translation></message>
-    <message><source>Confirm what is about to be packaged.</source><translation>確認即將打包的內容。</translation></message>
     <message><source>Engine</source><translation>遊戲引擎</translation></message>
     <message><source>Text units</source><translation>文字單元</translation></message>
     <message><source>Reviewed</source><translation>已校對</translation></message>
@@ -736,7 +716,7 @@
     <message><source>Source files</source><translation>來源檔案</translation></message>
     <message><source>Proxy characters</source><translation>代理字元數</translation></message>
     <message><source>Quality findings</source><translation>品質發現</translation></message>
-    <message><source>Quality checks found {count} thing(s) to look at. The build goes ahead regardless; the quality check screen lists them all.</source><translation>品質檢查找到 {count} 件值得看一眼的事。建置照常進行；完整清單在品質檢查頁。</translation></message>
+    <message><source>Quality checks found {count} thing(s) to look at.</source><translation>品質檢查找到 {count} 件值得看一眼的事。</translation></message>
     <message><source>{count} character(s) were sharing a donor and have been remapped. Anything built from the earlier proxy map drew them wrong; rebuild the game font.</source><translation>有 {count} 個字元原本與別的字元共用同一個替身碼位，已重新配位。用舊 proxy map 做出來的字型會把它們畫錯，請重新產生遊戲字型。</translation></message>
   </context>
   <context>
@@ -746,7 +726,7 @@
   </context>
   <context>
     <name>ConflictDialog</name>
-    <message><source>The file changed outside Bokucho. Choose which draft to keep.</source><translation>檔案已在 Bokucho 外部變更。請選擇要保留的草稿。</translation></message>
+    <message><source>The file changed outside Bokucho.</source><translation>檔案已在 Bokucho 外部變更。</translation></message>
     <message><source>Use disk value</source><translation>使用磁碟內容</translation></message>
     <message><source>Keep editor value</source><translation>保留編輯器內容</translation></message>
   </context>
@@ -881,7 +861,6 @@
     <message><source>Delete selection</source><translation>刪除選取範圍</translation></message>
     <message><source>Add current color</source><translation>新增目前色彩</translation></message>
     <message><source>Palette</source><translation>調色盤</translation></message>
-    <message><source>Left-click selects the primary color; right-click selects the secondary color.</source><translation>左鍵選擇前景色；右鍵選擇背景色。</translation></message>
     <message><source>This image mode cannot be edited without loss.</source><translation>此圖片模式無法在不失真的情況下編輯。</translation></message>
     <message><source>The active layer is locked.</source><translation>目前圖層已鎖定。</translation></message>
     <message><source>Layer</source><translation>圖層</translation></message>

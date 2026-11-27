@@ -28,13 +28,6 @@ function pageHeader(t) {
   return el("div", { class: "page-header" }, [
     el("div", { class: "heading" }, [
       el("h1", { class: "page-title", text: t("Prompts", "Prompts") }),
-      el("p", {
-        class: "page-description",
-        text: t(
-          "Prompts",
-          "The instruction sent with every batch. Built-in wordings are read-only.",
-        ),
-      }),
     ]),
   ]);
 }

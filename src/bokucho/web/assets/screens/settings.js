@@ -176,7 +176,6 @@ class ProjectDetails {
     this.gamePicker = createDirectoryPicker(ctx, {
       id: "settingsGamePath",
       label: t("ProjectSettings", "Game path"),
-      placeholder: t("ProjectSettings", "Select the game executable"),
       browseText: t("ProjectSettings", "Browse"),
       files: true,
       onError: (err) => {
@@ -274,7 +273,6 @@ function renpySdkPicker(ctx) {
   const picker = createDirectoryPicker(ctx, {
     id: "applicationRenpySdk",
     label: t("ProjectSettings", "Ren'Py SDK"),
-    placeholder: t("ProjectSettings", "Select the Ren'Py SDK folder"),
     browseText: t("ProjectSettings", "Browse"),
   });
   ctx.bridge
