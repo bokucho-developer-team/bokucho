@@ -1,3 +1,5 @@
+<img src="tools/icon/bokucho.svg" alt="Bokucho" width="96" height="96">
+
 # Bokucho (墨蝶)
 
 [繁體中文](README.md) · [Download](../../releases) · [Windows guide](PORTABLE_README.md) · [Contributing](CONTRIBUTING.md)
