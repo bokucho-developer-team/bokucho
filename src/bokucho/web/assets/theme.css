@@ -6371,12 +6371,6 @@ mark.replace-new {
   gap: 10px;
 }
 
-.overview-kpis[hidden],
-.overview-grid[hidden],
-.overview-empty[hidden] {
-  display: none;
-}
-
 .overview-kpi {
   padding: 12px 13px;
   border: 1px solid var(--card-border);
@@ -6589,8 +6583,10 @@ mark.replace-new {
 }
 
 .overview-empty {
-  margin: 16px 0 0;
+  margin: 0;
+  padding: 8px 13px;
   color: var(--text-muted);
+  font-size: calc(11.5px * var(--font-scale));
 }
 
 /* -- settings: grouped panels ------------------------------------------ */

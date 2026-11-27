@@ -3,10 +3,19 @@
 import { confirmDialog } from "../confirm.js";
 import { el, setChildren } from "../dom.js";
 import { createLanguageSelect, selectLanguage } from "../language_select.js";
-import { formatDuration, tokenUsage, translationTiming } from "../translation_run.js";
+import {
+  createTranslationRun,
+  formatDuration,
+  tokenUsage,
+  translationTiming,
+} from "../translation_run.js";
 
 const INTEGER = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const DECIMAL = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+
+// Before any run, every figure is zero rather than unknown.
+const IDLE_RUN = { ...createTranslationRun(0), status: "idle", token_usage_reported: true };
+const IDLE_TIMING = { elapsedSeconds: 0, etaSeconds: 0, unitsPerMinute: 0 };
 
 export async function startTranslation(ctx, languages, options) {
   const saved = await ctx.bridge.save_project_settings(
@@ -65,7 +74,7 @@ function dashboardHead(t, status, activeInterface) {
   ]);
 }
 
-function idlePanel(ctx, activeInterface) {
+function chooseInterfaceButton(ctx, activeInterface) {
   if (activeInterface !== null) return null;
   return el("button", {
     class: "btn",
@@ -75,10 +84,15 @@ function idlePanel(ctx, activeInterface) {
   });
 }
 
+function hasCounts(run) {
+  return run.total > 0 || run.status === "idle";
+}
+
 function progressCard(t, run, status) {
   const processed = run.processed ?? 0;
   const total = run.total ?? 0;
   const percentage = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
+  const known = hasCounts(run);
   return el("div", { class: "translation-dashboard-metric translation-dashboard-progress-card" }, [
     el("span", {
       class: "translation-dashboard-metric-label",
@@ -95,7 +109,7 @@ function progressCard(t, run, status) {
     }, [
       el("strong", {
         class: "translation-dashboard-ring-value",
-        text: total > 0 ? `${percentage}%` : "--",
+        text: known ? `${percentage}%` : "--",
       }),
     ]),
     el("span", { class: "translation-dashboard-metric-note", text: statusLabel(t, status) }),
@@ -105,9 +119,10 @@ function progressCard(t, run, status) {
 function countsCard(t, run) {
   const processed = run.processed ?? 0;
   const total = run.total ?? 0;
+  const known = hasCounts(run);
   const count = (label, value) => el("div", {}, [
     el("span", { class: "translation-dashboard-count-label", text: label }),
-    el("strong", { class: "translation-dashboard-metric-value", text: total > 0 ? INTEGER.format(value) : "--" }),
+    el("strong", { class: "translation-dashboard-metric-value", text: known ? INTEGER.format(value) : "--" }),
   ]);
   return el("div", { class: "translation-dashboard-metric translation-dashboard-counts" }, [
     el("span", {
@@ -120,7 +135,7 @@ function countsCard(t, run) {
     ]),
     el("span", {
       class: "translation-dashboard-metric-note mono",
-      text: total > 0
+      text: known
         ? t("TranslationDashboard", "{current} / {total}", {
             current: INTEGER.format(processed),
             total: INTEGER.format(total),
@@ -411,7 +426,13 @@ class TranslationDashboard {
     this.dashboard.dataset.status = status;
     const head = dashboardHead(t, status, this.activeInterface);
     if (!run) {
-      setChildren(this.dashboard, [head, idlePanel(this.ctx, this.activeInterface)]);
+      setChildren(this.dashboard, [
+        head,
+        chooseInterfaceButton(this.ctx, this.activeInterface),
+        primaryRow(t, IDLE_RUN, status, IDLE_TIMING),
+        secondaryRow(t, IDLE_RUN, IDLE_TIMING),
+        runStats(t, IDLE_RUN),
+      ]);
       return;
     }
     const timing = translationTiming(run);

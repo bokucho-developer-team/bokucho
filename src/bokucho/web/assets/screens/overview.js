@@ -83,7 +83,7 @@ export function mount(container, ctx) {
   ]);
   container.replaceChildren(el("div", { class: "overview-screen" }, [
     el("div", { class: "overview-head" }, [title, meta]),
-    el("div", { class: "overview-body" }, [kpis, grid, empty]),
+    el("div", { class: "overview-body" }, [kpis, grid]),
   ]));
 
   async function refresh() {
@@ -98,16 +98,14 @@ export function mount(container, ctx) {
       engine: project.engine,
     });
     setChildren(kpis, kpiCards(summary, qaReport, t));
-    setChildren(filesPanel.body, (summary.files ?? []).map((file) =>
+    const files = (summary.files ?? []).map((file) =>
       fileRow(file.source_file, file.total, file.status_counts, t, () =>
         openFileProgress(ctx, file.source_file),
       ),
-    ));
+    );
+    setChildren(filesPanel.body, files.length ? files : [empty]);
     setChildren(nextPanel.body, nextSteps(summary, qaReport, ctx));
     setChildren(signalsPanel.body, projectSignals(summary, qaReport, t));
-    kpis.hidden = summary.total === 0;
-    grid.hidden = summary.total === 0;
-    empty.hidden = summary.total !== 0;
   }
 
   refresh().catch((err) => ctx.showError(err));
