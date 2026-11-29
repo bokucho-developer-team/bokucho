@@ -1410,7 +1410,9 @@ class Api:
         self,
         values: dict,
         api_key: str | None = None,
+        replace_keys: bool = False,
     ) -> dict:
+        """Save one interface; ``replace_keys`` makes ``api_key`` its address's whole key list."""
         project = self._require_project()
         translator = project.config.translator
         interfaces = list(translator.interfaces)
@@ -1457,10 +1459,17 @@ class Api:
         keys = split_api_keys(api_key)
         if base is not None:
             keys = self._keys_left_home(keys, base, interface)
-        if keys:
-            scope = self._interface_endpoint(interface)
+        scope = self._interface_endpoint(interface)
+        if (
+            replace_keys
+            and base is not None
+            and self._interface_account(base) == self._interface_account(interface)
+        ):
+            self.credential_store.replace(interface.provider, scope, keys)
+        else:
             for key in keys:
                 self.credential_store.add(interface.provider, scope, key)
+        if keys:
             self.jobs.register_secrets(tuple(keys))
         return {"interface": self._interface_payload(interface)}
 

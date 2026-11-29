@@ -780,6 +780,53 @@ def test_a_stored_key_the_page_sends_back_stays_home_at_an_edited_address(
     assert api.provider_interface_keys(interface_id) == {"api_keys": ["relay-key"]}
 
 
+def test_saving_a_revealed_key_list_stores_exactly_that_list(
+    app_state, event_bus, tmp_path: Path
+) -> None:
+    store = Base64CredentialStore(tmp_path / "credentials.json")
+    api = Api(app_state, event_bus, credential_store=store)
+    _open_project(api, tmp_path)
+    values = {
+        "name": "Custom",
+        "provider": "openai-compatible-api",
+        "model": "model-a",
+        "base_url": "https://models.example/v1",
+    }
+    interface_id = api.save_provider_interface(values, "first-key\nsecond-key")["interface"]["id"]
+    values["id"] = interface_id
+
+    api.save_provider_interface(values, "second-key", True)
+    assert api.provider_interface_keys(interface_id) == {"api_keys": ["second-key"]}
+
+    saved = api.save_provider_interface(values, "", True)["interface"]
+    assert api.provider_interface_keys(interface_id) == {"api_keys": []}
+    assert saved["credential_count"] == 0
+
+
+def test_a_key_list_saved_for_another_address_leaves_the_stored_keys_alone(
+    app_state, event_bus, tmp_path: Path
+) -> None:
+    store = Base64CredentialStore(tmp_path / "credentials.json")
+    api = Api(app_state, event_bus, credential_store=store)
+    _open_project(api, tmp_path)
+    values = {
+        "name": "Custom",
+        "provider": "openai-compatible-api",
+        "model": "model-a",
+        "base_url": "https://models.example/v1",
+    }
+    interface_id = api.save_provider_interface(values, "home-key")["interface"]["id"]
+
+    api.save_provider_interface(
+        {**values, "id": interface_id, "base_url": "https://relay.example/v1"},
+        "relay-key",
+        True,
+    )
+
+    assert store.get_all("openai-compatible-api", "https://models.example/v1") == ("home-key",)
+    assert store.get_all("openai-compatible-api", "https://relay.example/v1") == ("relay-key",)
+
+
 def test_a_running_translation_shows_each_saved_file_before_it_ends(
     api: Api,
     tmp_path: Path,
