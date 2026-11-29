@@ -504,6 +504,45 @@ def test_interface_concurrency_is_saved_with_its_parameters_and_bounded(
     assert (kept.concurrency, kept.rpm) == (4, 10)
 
 
+def test_one_save_stores_an_interface_with_its_request_settings(
+    app_state, event_bus, tmp_path: Path
+) -> None:
+    api = Api(
+        app_state,
+        event_bus,
+        credential_store=Base64CredentialStore(tmp_path / "credentials.json"),
+    )
+    project = _open_project(api, tmp_path)
+    connection = {"name": "Gemini", "provider": "gemini", "model": "gemini-2.5-flash"}
+    saved = api.save_provider_interface(
+        {
+            **connection,
+            "rpm": 15,
+            "batch_size": 40,
+            "concurrency": 4,
+            "temperature": 0.3,
+            "thinking_level": "low",
+        },
+        "gemini-secret",
+    )
+    interface_id = saved["interface"]["id"]
+
+    refused = api.save_provider_interface(
+        {**connection, "id": interface_id, "rpm": 30, "concurrency": 17}, None
+    )
+    assert "error" in refused
+    kept = Project.load(project.root).config.translator.interfaces[0]
+    assert (kept.rpm, kept.batch_size, kept.concurrency) == (15, 40, 4)
+    assert (kept.temperature, kept.thinking_level) == (0.3, "low")
+
+    api.save_provider_interface(
+        {**connection, "id": interface_id, "temperature": None, "thinking_level": ""}, None
+    )
+    cleared = Project.load(project.root).config.translator.interfaces[0]
+    assert (cleared.temperature, cleared.thinking_level) == (None, None)
+    assert cleared.concurrency == 4
+
+
 def test_provider_keys_are_shared_between_projects_with_the_same_endpoint(
     app_state, event_bus, tmp_path: Path
 ) -> None:

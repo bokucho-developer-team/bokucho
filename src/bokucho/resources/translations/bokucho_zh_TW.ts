@@ -431,15 +431,10 @@
     <message><source>Token counts are estimates for providers with their own tokenizer.</source><translation>自有分詞器的供應商，token 數僅為估計值。</translation></message>
     <message><source>Base URL</source><translation>Base URL</translation></message>
     <message><source>Model</source><translation>模型</translation></message>
-    <message><source>Active interface</source><translation>使用中的介面</translation></message>
-    <message><source>No interface selected</source><translation>尚未選擇介面</translation></message>
-    <message><source>unlimited</source><translation>不限</translation></message>
     <message><source>Providers</source><translation>供應商</translation></message>
     <message><source>No configured interfaces</source><translation>尚未設定介面</translation></message>
     <message><source>Use interface</source><translation>使用介面</translation></message>
     <message><source>Test interface</source><translation>測試介面</translation></message>
-    <message><source>Edit interface</source><translation>編輯介面</translation></message>
-    <message><source>Adjust parameters</source><translation>調整參數</translation></message>
     <message><source>Delete interface</source><translation>刪除介面</translation></message>
     <message><source>Add interface</source><translation>新增介面</translation></message>
     <message><source>Testing...</source><translation>測試中...</translation></message>
@@ -465,8 +460,35 @@
     <message><source>Temperature</source><translation>溫度</translation></message>
     <message><source>Thinking level</source><translation>思考級別</translation></message>
     <message><source>0 means unlimited.</source><translation>0 代表不限制。</translation></message>
-    <message><source>Adjust parameters for {name}</source><translation>調整 {name} 的參數</translation></message>
     <message><source>Delete</source><translation>刪除</translation></message>
+    <message><source>Interfaces</source><translation>介面</translation></message>
+    <message><source>Connection</source><translation>連線</translation></message>
+    <message><source>Rate limits</source><translation>速率限制</translation></message>
+    <message><source>Batching</source><translation>批次</translation></message>
+    <message><source>Generation</source><translation>生成</translation></message>
+    <message><source>Edit keys</source><translation>編輯金鑰</translation></message>
+    <message><source>In use</source><translation>使用中</translation></message>
+    <message><source>Discard unsaved changes?</source><translation>捨棄未儲存的變更？</translation></message>
+    <message><source>Discard</source><translation>捨棄</translation></message>
+    <message><source>Saved</source><translation>已儲存</translation></message>
+    <message><source>Provider default</source><translation>供應商預設</translation></message>
+    <message><source>Save changes before testing.</source><translation>先儲存變更再測試。</translation></message>
+    <message><source>Enter an interface name.</source><translation>請輸入介面名稱。</translation></message>
+    <message><source>Choose or type a model name.</source><translation>請選擇或輸入模型名稱。</translation></message>
+    <message><source>Clear the API keys stored for {address}? Every interface at this address loses them.</source><translation>要清除儲存在 {address} 的 API Key 嗎？使用這個位址的介面都會失去這些金鑰。</translation></message>
+    <message><source>Enter a number.</source><translation>請輸入數字。</translation></message>
+    <message><source>Off</source><translation>關閉</translation></message>
+    <message><source>Low</source><translation>低</translation></message>
+    <message><source>Medium</source><translation>中</translation></message>
+    <message><source>High</source><translation>高</translation></message>
+    <message><source>Extra high</source><translation>極高</translation></message>
+    <message><source>Max</source><translation>最高</translation></message>
+    <message><source>OpenAI-compatible API</source><translation>OpenAI 相容 API</translation></message>
+    <message><source>Local</source><translation>本機</translation></message>
+    <message><source>Enter a whole number of {min} or more.</source><translation>請輸入 {min} 以上的整數。</translation></message>
+    <message><source>Enter a whole number from {min} to {max}.</source><translation>請輸入 {min} 到 {max} 之間的整數。</translation></message>
+    <message><source>Enter a number from {min} to {max}.</source><translation>請輸入 {min} 到 {max} 之間的數字。</translation></message>
+    <message><source>The key typed for the other address was removed.</source><translation>為另一個網址輸入的 API Key 已移除。</translation></message>
   </context>
   <context>
     <name>Glossary</name>

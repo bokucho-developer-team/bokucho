@@ -431,15 +431,10 @@
     <message><source>Token counts are estimates for providers with their own tokenizer.</source><translation>Token counts are estimates for providers with their own tokenizer.</translation></message>
     <message><source>Base URL</source><translation>Base URL</translation></message>
     <message><source>Model</source><translation>Model</translation></message>
-    <message><source>Active interface</source><translation>Active interface</translation></message>
-    <message><source>No interface selected</source><translation>No interface selected</translation></message>
-    <message><source>unlimited</source><translation>unlimited</translation></message>
     <message><source>Providers</source><translation>Providers</translation></message>
     <message><source>No configured interfaces</source><translation>No configured interfaces</translation></message>
     <message><source>Use interface</source><translation>Use interface</translation></message>
     <message><source>Test interface</source><translation>Test interface</translation></message>
-    <message><source>Edit interface</source><translation>Edit interface</translation></message>
-    <message><source>Adjust parameters</source><translation>Adjust parameters</translation></message>
     <message><source>Delete interface</source><translation>Delete interface</translation></message>
     <message><source>Add interface</source><translation>Add interface</translation></message>
     <message><source>Testing...</source><translation>Testing...</translation></message>
@@ -465,8 +460,35 @@
     <message><source>Temperature</source><translation>Temperature</translation></message>
     <message><source>Thinking level</source><translation>Thinking level</translation></message>
     <message><source>0 means unlimited.</source><translation>0 means unlimited.</translation></message>
-    <message><source>Adjust parameters for {name}</source><translation>Adjust parameters for {name}</translation></message>
     <message><source>Delete</source><translation>Delete</translation></message>
+    <message><source>Interfaces</source><translation>Interfaces</translation></message>
+    <message><source>Connection</source><translation>Connection</translation></message>
+    <message><source>Rate limits</source><translation>Rate limits</translation></message>
+    <message><source>Batching</source><translation>Batching</translation></message>
+    <message><source>Generation</source><translation>Generation</translation></message>
+    <message><source>Edit keys</source><translation>Edit keys</translation></message>
+    <message><source>In use</source><translation>In use</translation></message>
+    <message><source>Discard unsaved changes?</source><translation>Discard unsaved changes?</translation></message>
+    <message><source>Discard</source><translation>Discard</translation></message>
+    <message><source>Saved</source><translation>Saved</translation></message>
+    <message><source>Provider default</source><translation>Provider default</translation></message>
+    <message><source>Save changes before testing.</source><translation>Save changes before testing.</translation></message>
+    <message><source>Enter an interface name.</source><translation>Enter an interface name.</translation></message>
+    <message><source>Choose or type a model name.</source><translation>Choose or type a model name.</translation></message>
+    <message><source>Clear the API keys stored for {address}? Every interface at this address loses them.</source><translation>Clear the API keys stored for {address}? Every interface at this address loses them.</translation></message>
+    <message><source>Enter a number.</source><translation>Enter a number.</translation></message>
+    <message><source>Off</source><translation>Off</translation></message>
+    <message><source>Low</source><translation>Low</translation></message>
+    <message><source>Medium</source><translation>Medium</translation></message>
+    <message><source>High</source><translation>High</translation></message>
+    <message><source>Extra high</source><translation>Extra high</translation></message>
+    <message><source>Max</source><translation>Max</translation></message>
+    <message><source>OpenAI-compatible API</source><translation>OpenAI-compatible API</translation></message>
+    <message><source>Local</source><translation>Local</translation></message>
+    <message><source>Enter a whole number of {min} or more.</source><translation>Enter a whole number of {min} or more.</translation></message>
+    <message><source>Enter a whole number from {min} to {max}.</source><translation>Enter a whole number from {min} to {max}.</translation></message>
+    <message><source>Enter a number from {min} to {max}.</source><translation>Enter a number from {min} to {max}.</translation></message>
+    <message><source>The key typed for the other address was removed.</source><translation>The key typed for the other address was removed.</translation></message>
   </context>
   <context>
     <name>Glossary</name>

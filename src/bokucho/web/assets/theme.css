@@ -4276,275 +4276,12 @@ html[data-theme="light"] .image-editor {
   display: none;
 }
 
-/* -- model provider interfaces ----------------------------------------- */
-
-.active-interface-label {
-  display: block;
-  color: var(--text-muted);
-  font-size: var(--font-size-small);
-  line-height: 1.4;
-}
-
-.active-interface-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 76px;
-  padding: 13px 15px;
-  margin-bottom: 12px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--card-shadow);
-}
-
-.active-interface-identity {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-width: 0;
-}
-
-.active-interface-identity > div {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.active-interface-identity strong,
-.active-interface-identity .muted {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* A vendor glyph sits on a plain tile so its own colour reads; a provider with
- * no glyph keeps the initial, and the initial keeps the accent tile. */
-.active-interface-mark,
-.provider-monogram {
-  flex: none;
-  border: 1px solid var(--border);
-  background: var(--surface);
-}
-
-.active-interface-mark.is-monogram,
-.provider-monogram.is-monogram {
-  display: grid;
-  place-items: center;
-  border-color: transparent;
-  color: var(--on-accent);
-  background: var(--accent);
-  font-weight: 750;
-  line-height: 1;
-}
-
-.active-interface-mark {
-  width: calc(31px * var(--font-scale));
-  height: calc(31px * var(--font-scale));
-  padding: calc(6.5px * var(--font-scale));
-  border-radius: 10px;
-  font-size: calc(17px * var(--font-scale));
-}
-
-.quota-strip {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
-.quota-pill {
-  padding: 3px 7px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--text-muted);
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
-  font-family: "Cascadia Mono", "Noto Sans Mono", monospace;
-  font-size: calc(10px * var(--font-scale));
-  font-weight: 650;
-  white-space: nowrap;
-}
-
-.provider-selector {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-  gap: 8px;
-}
-
-.provider-trigger {
-  position: relative;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 8px;
-  min-height: 48px;
-  padding: 7px 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  color: var(--text);
-  background: var(--surface-subtle);
-  cursor: pointer;
-  text-align: left;
-}
-
-.provider-trigger:hover,
-.provider-trigger.is-open {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.provider-trigger.has-active::after {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 6px;
-  height: 6px;
-  border: 2px solid var(--surface);
-  border-radius: 50%;
-  background: var(--success);
-  content: "";
-}
-
-.provider-monogram {
-  width: calc(23.5px * var(--font-scale));
-  height: calc(23.5px * var(--font-scale));
-  padding: calc(5px * var(--font-scale));
-  border-radius: 8px;
-  font-size: calc(12px * var(--font-scale));
-}
-
-.provider-trigger-label {
-  overflow: hidden;
-  font-size: calc(12px * var(--font-scale));
-  font-weight: 650;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.provider-interface-count {
-  min-width: 19px;
-  padding: 1px 5px;
-  border-radius: 999px;
-  color: var(--text-muted);
-  background: var(--surface);
-  font-size: calc(10px * var(--font-scale));
-  text-align: center;
-}
-
-.provider-chevron {
-  color: var(--text-muted);
-  font-family: "Cascadia Mono", monospace;
-  font-size: calc(10px * var(--font-scale));
-  transition: transform 120ms ease;
-}
-
-.provider-trigger.is-open .provider-chevron {
-  transform: rotate(180deg);
-}
-
-.provider-interface-panel {
-  padding: 14px;
-  margin-top: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background:
-    linear-gradient(145deg, var(--surface-subtle), transparent 60%),
-    var(--surface);
-  animation: provider-panel-in 140ms ease-out;
-}
-
-.provider-interface-panel[hidden] {
-  display: none;
-}
-
-@keyframes provider-panel-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.provider-panel-header,
-.interface-picker-row,
-.model-fetch-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.provider-panel-header {
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
-
-.provider-panel-header h2 {
-  margin: 0;
-  font-size: calc(17px * var(--font-scale));
-}
-
-.interface-picker-row {
-  min-height: 34px;
-  margin-bottom: 10px;
-}
-
-.interface-select {
-  width: min(540px, 100%);
-}
-
-.interface-test-result {
-  flex: 1;
-  text-align: right;
-}
-
-.interface-action-menu {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(112px, 1fr));
-  gap: 6px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
-}
-
-.interface-action {
-  min-height: 35px;
-  padding: 0 9px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  color: var(--text);
-  background: transparent;
-  cursor: pointer;
-  font-size: calc(11px * var(--font-scale));
-  font-weight: 600;
-}
-
-.interface-action:hover {
-  border-color: var(--border);
-  background: var(--surface);
-}
-
-.interface-action:disabled {
-  color: var(--text-muted);
-  cursor: not-allowed;
-}
-
-.interface-action-destructive {
-  color: var(--error);
-}
-
-.interface-dialog {
-  width: min(880px, 94vw);
-}
+/* -- model picker, field hints, modal titles ---------------------------- */
 
 /* Keys are long, opaque and pasted several at a time: give them room to be
    read back rather than a one-line field that hides all but the last. */
 .api-key-input {
-  min-height: 96px;
+  min-height: 72px;
   resize: vertical;
   white-space: pre;
   overflow-wrap: normal;
@@ -4556,27 +4293,10 @@ html[data-theme="light"] .image-editor {
   font-size: calc(18px * var(--font-scale));
 }
 
-.interface-provider-lock {
-  padding: 8px 10px;
-  margin-bottom: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  background: var(--surface-subtle);
-  font-size: calc(12px * var(--font-scale));
-  font-weight: 650;
-}
-
 .field-hint {
   color: var(--text-muted);
   font-size: var(--font-size-small);
   line-height: 1.45;
-}
-
-.model-fetch-row {
-  justify-content: space-between;
-  min-height: 31px;
-  margin: -2px 0 8px;
 }
 
 .model-field {
@@ -4588,18 +4308,25 @@ html[data-theme="light"] .image-editor {
 .model-split-button {
   display: flex;
   align-items: stretch;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--field);
+  transition: border-color var(--quick), box-shadow var(--quick);
 }
 
-.model-split-button.is-open {
+.model-split-button:hover {
+  border-color: color-mix(in srgb, var(--text) 30%, transparent);
+}
+
+.model-split-button.is-open,
+.model-split-button:focus-within {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
 .model-split-primary,
 .model-split-toggle {
-  min-height: 34px;
+  min-height: 30px;
   border: 0;
   color: var(--text);
   background: transparent;
@@ -4610,25 +4337,47 @@ html[data-theme="light"] .image-editor {
 .model-split-primary {
   overflow: hidden;
   flex: 1;
-  padding: 0 10px;
-  border-radius: 7px 0 0 7px;
+  padding: 0 8px;
+  border-radius: calc(var(--radius) - 1px) 0 0 calc(var(--radius) - 1px);
   text-align: left;
 }
 
 .model-split-toggle {
-  padding: 0 11px;
+  display: grid;
+  place-items: center;
+  width: 32px;
   border-left: 1px solid var(--border);
-  border-radius: 0 7px 7px 0;
+  border-radius: 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0;
+  color: var(--text-muted);
+}
+
+.model-split-toggle .editor-icon {
+  transform: rotate(90deg);
+  transition: transform var(--quick);
+}
+
+.model-split-button.is-open .model-split-toggle .editor-icon {
+  transform: rotate(-90deg);
+}
+
+/* The whole split button rings on focus, so its halves do not ring again. */
+.model-split-primary:focus-visible,
+.model-split-toggle:focus-visible {
+  outline: none;
 }
 
 .model-split-primary:hover,
 .model-split-toggle:hover:not(:disabled) {
-  background: var(--accent-soft);
+  background: var(--fill-hover);
+}
+
+.model-split-toggle:hover:not(:disabled) {
+  color: var(--text);
 }
 
 .model-split-toggle:disabled {
-  color: var(--text-muted);
-  cursor: not-allowed;
+  color: var(--text-faint);
+  cursor: progress;
 }
 
 .model-split-value {
@@ -4638,10 +4387,6 @@ html[data-theme="light"] .image-editor {
   white-space: nowrap;
 }
 
-.model-split-button.is-open .provider-chevron {
-  transform: rotate(180deg);
-}
-
 .model-menu {
   display: flex;
   overflow-y: auto;
@@ -4649,7 +4394,8 @@ html[data-theme="light"] .image-editor {
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--surface-subtle);
+  background: var(--surface-popover);
+  box-shadow: var(--card-shadow);
   flex-direction: column;
   gap: 2px;
 }
@@ -4672,7 +4418,7 @@ html[data-theme="light"] .image-editor {
 
 .model-menu-item:hover,
 .model-menu-item:focus-visible {
-  background: var(--accent-soft);
+  background: var(--fill-hover);
 }
 
 .model-menu-item:focus-visible {
@@ -4683,45 +4429,6 @@ html[data-theme="light"] .image-editor {
 .model-menu-item[aria-checked="true"] {
   color: var(--accent);
   font-weight: 700;
-}
-
-.limit-field-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 12px;
-}
-
-@media (max-width: 760px) {
-  .active-interface-summary {
-    align-items: flex-start;
-    grid-template-columns: 1fr;
-    flex-direction: column;
-  }
-
-  .quota-strip {
-    justify-content: flex-start;
-  }
-
-  .provider-selector {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .interface-picker-row {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .interface-test-result {
-    text-align: left;
-  }
-
-  .interface-action-menu {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .limit-field-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* -- conflict dialog + generic modal dialogs ---------------------------- */
@@ -6200,9 +5907,11 @@ mark.replace-new {
   overflow-wrap: anywhere;
 }
 
-/* -- model: active banner, provider rail, interfaces ------------------- */
+/* -- model: interface list, interface editor --------------------------- */
 
 .model-screen {
+  --model-head-height: calc(52px * var(--font-scale));
+  --model-column: 720px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -6210,11 +5919,10 @@ mark.replace-new {
   overflow: hidden;
 }
 
-.model-screen > .active-interface-summary {
-  flex: none;
-  margin: 0;
-  border-radius: 0;
-  border-width: 0 0 1px;
+/* The list rows, the editor head and the foot are flex or grid, which
+ * outranks the user-agent rule that hides [hidden]. */
+.model-screen [hidden] {
+  display: none !important;
 }
 
 .model-body {
@@ -6225,7 +5933,7 @@ mark.replace-new {
 
 .model-rail {
   flex: none;
-  width: calc(171px * var(--font-scale));
+  width: calc(240px * var(--font-scale));
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -6233,95 +5941,353 @@ mark.replace-new {
   border-right: 1px solid var(--border);
 }
 
+/* The rail head and the editor head share one height, so the two columns
+ * start their content on the same line. */
 .model-rail-head {
   flex: none;
   display: flex;
   align-items: center;
-  min-height: 38px;
+  justify-content: space-between;
+  gap: 8px;
+  height: var(--model-head-height);
   padding: 0 12px;
   border-bottom: 1px solid var(--border);
+}
+
+.model-rail-title {
   font-size: calc(12px * var(--font-scale));
   font-weight: 600;
 }
 
-.model-rail .provider-selector {
-  flex: 1;
-  min-height: 0;
-  display: block;
-  overflow-y: auto;
-  padding: 0;
+.model-rail-head .interface-add[aria-pressed="true"] {
+  color: var(--accent);
 }
 
-/* Each provider is a rail row: its mark, its name, how many interfaces it
- * holds, and an accent edge when its interfaces are the ones on show. */
-.model-rail .provider-trigger {
-  display: flex;
+.interface-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.interface-list-empty {
+  margin: 0;
+  padding: 12px;
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+}
+
+/* Each interface is a rail row, in the QA rail's vocabulary: the accent edge
+ * marks the one on show, the success label the one translation uses. */
+.interface-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 9px 12px 9px 10px;
   border: 0;
   border-left: 2px solid transparent;
   border-bottom: 1px solid var(--border-soft);
-  border-radius: 0;
+  color: var(--text);
   background: transparent;
-  text-align: left;
   cursor: pointer;
+  font: inherit;
+  text-align: left;
 }
 
-.model-rail .provider-trigger:hover {
+.interface-row:hover {
   background: var(--surface-raised);
 }
 
-.model-rail .provider-trigger:focus-visible {
+.interface-row:focus-visible {
   outline-offset: -2px;
 }
 
-.model-rail .provider-trigger.is-open {
+.interface-row[aria-current="true"] {
   border-left-color: var(--accent);
   background: var(--accent-wash);
 }
 
-.model-rail .provider-trigger-label {
-  flex: 1;
+.interface-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
-  color: var(--text);
-  font-size: calc(11.5px * var(--font-scale));
-  line-height: 1.3;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
-.model-rail .provider-interface-count {
-  flex: none;
+.interface-row-name,
+.interface-row-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.interface-row-name {
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.interface-row-model {
   color: var(--text-muted);
   font-family: var(--font-family-mono);
   font-size: calc(10.5px * var(--font-scale));
+  line-height: 1.3;
 }
 
-/* A provider holding the active interface is marked, so the rail answers
- * "which one is running" without opening anything. */
-.model-rail .provider-trigger.has-active .provider-interface-count {
+.interface-in-use {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
   color: var(--success);
+  font-size: calc(10.5px * var(--font-scale));
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-/* The rail marks the open provider with its edge; a chevron would say the
- * same thing twice. */
-.model-rail .provider-chevron {
-  display: none;
+.interface-in-use::before {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+
+/* A vendor glyph sits on a plain tile so its own colour reads; a vendor-neutral
+ * provider's line glyph and an unknown provider's initial take the quiet text
+ * colour on the same tile. */
+.provider-monogram,
+.interface-detail-mark {
+  flex: none;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.provider-monogram.is-line,
+.interface-detail-mark.is-line {
+  color: var(--text-muted);
+}
+
+.provider-monogram.is-monogram,
+.interface-detail-mark.is-monogram {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  background: var(--fill-secondary);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.provider-monogram {
+  width: calc(24px * var(--font-scale));
+  height: calc(24px * var(--font-scale));
+  padding: calc(5px * var(--font-scale));
+  border-radius: var(--radius-sm);
+  font-size: calc(11.5px * var(--font-scale));
+}
+
+.interface-detail-mark {
+  width: calc(30px * var(--font-scale));
+  height: calc(30px * var(--font-scale));
+  padding: calc(6.5px * var(--font-scale));
+  border-radius: var(--radius);
+  font-size: calc(14px * var(--font-scale));
+}
+
+.interface-detail-mark-slot {
+  display: flex;
+  flex: none;
 }
 
 .model-main {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  display: flex;
   background: var(--window);
 }
 
-.model-main .provider-interface-panel {
+.interface-detail {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.interface-detail-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: var(--model-head-height);
+  padding: 0 max(16px, calc(100% - var(--model-column) - 16px)) 0 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.interface-detail-identity {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.interface-detail-name,
+.interface-detail-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.interface-detail-name {
   margin: 0;
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.interface-detail-sub {
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+  line-height: 1.35;
+}
+
+.interface-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+}
+
+.interface-detail-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: var(--model-column);
+  container-type: inline-size;
+}
+
+.interface-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px 12px;
+}
+
+.interface-field-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@container (max-width: 480px) {
+  .interface-field-grid,
+  .interface-field-grid-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.interface-key-stored {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 4px 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-subtle);
+}
+
+.interface-key-count {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-control);
+}
+
+.interface-model-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+}
+
+.interface-model-status {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+  line-height: 1.45;
+}
+
+.interface-model-status.severity-error,
+.interface-save-status.severity-error {
+  color: var(--error);
+}
+
+.provider-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
+  gap: 8px;
+}
+
+.provider-choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-subtle);
+  cursor: pointer;
+  transition: border-color var(--quick), background var(--quick);
+}
+
+.provider-choice:hover {
+  border-color: var(--border-strong);
+}
+
+.provider-choice:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+
+.provider-choice:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.provider-choice-label {
+  min-width: 0;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.interface-detail-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px max(16px, calc(100% - var(--model-column) - 16px)) 10px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+.interface-save-status {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+  text-align: right;
+}
+
+button.btn.interface-delete {
+  color: var(--error);
 }
 
 /* -- overview: counts, file progress, next steps ----------------------- */
@@ -6776,6 +6742,12 @@ mark.replace-new {
     min-height: 100%;
   }
 
+  /* The page scrolls the stacked screen, so the sticky foot must not find a
+   * clipping box between itself and the page. */
+  .model-screen {
+    overflow: visible;
+  }
+
   .model-body {
     flex-direction: column;
   }
@@ -6784,6 +6756,19 @@ mark.replace-new {
     width: auto;
     border-right: 0;
     border-bottom: 1px solid var(--border);
+  }
+
+  .interface-list {
+    max-height: calc(200px * var(--font-scale));
+  }
+
+  .interface-detail-body {
+    overflow: visible;
+  }
+
+  .interface-detail-foot {
+    position: sticky;
+    bottom: 0;
   }
 
   /* The two-pane screens stack, and their rails become a strip across the top. */

@@ -106,7 +106,7 @@ const dom = {
 
 const appState = { project: null, qaReport: null, translationRun: null };
 const screenHost = createScreenHost(dom.page, {
-  persistentRoutes: new Set(["strings"]),
+  persistentRoutes: new Set(["strings", "model"]),
 });
 
 // A plain, localized line for the failures a direct action can raise, keyed by

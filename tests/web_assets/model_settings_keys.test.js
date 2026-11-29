@@ -66,10 +66,9 @@ test("clearing API key input cancels pending model lookup", async () => {
 });
 
 test("stored keys stay with the address they were saved for", () => {
-  const stored = "first-key\nsecond-key";
   const saved = "https://models.example/v1";
 
-  expect(modelSettings.keysForAddress(stored, saved, "https://MODELS.example/v1/")).toBe(stored);
-  expect(modelSettings.keysForAddress(stored, saved, "https://elsewhere.example/v1")).toBe("");
-  expect(modelSettings.keysForAddress(stored, saved, "http://models.example/v1")).toBe("");
+  expect(modelSettings.sameAddress(saved, "https://MODELS.example/v1/")).toBe(true);
+  expect(modelSettings.sameAddress(saved, "https://elsewhere.example/v1")).toBe(false);
+  expect(modelSettings.sameAddress(saved, "http://models.example/v1")).toBe(false);
 });
