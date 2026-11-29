@@ -55,12 +55,19 @@ _FRAMEWORK_PREFIXES = ("System", "Mono.", "mscorlib", "netstandard", "Unity.", "
                        "Microsoft.")
 #: Libraries games ship beside their own code: their literals are log and error text a
 #: player never reads, which an English game would otherwise send to translation.
-_LIBRARY_PREFIXES = (
+_LIBRARY_NAMES = (
     "com.unity.", "com.rlabrecque.", "Newtonsoft.", "Sentry", "Google.", "Rewired",
-    "DOTween", "DG.Tweening", "spine-", "Spine.", "Facepunch.", "Steamworks", "mcs.",
-    "modio", "Dissonance", "Photon", "Mirror", "FMOD", "Coffee.", "Zenject", "UniRx",
-    "UniTask", "MessagePack", "Sirenix.", "Cinemachine", "protobuf", "Mono.Cecil",
+    "DOTween", "DOTweenPro", "DG.Tweening", "spine-", "Spine.", "Facepunch.", "Steamworks",
+    "mcs.", "modio", "Dissonance", "DissonanceVoip", "Photon", "PhotonNetworking",
+    "PhotonRealtime", "PhotonUnityNetworking", "Mirror", "FMOD", "FMODUnity", "Coffee.",
+    "Zenject", "UniRx", "UniTask", "MessagePack", "Sirenix.", "Cinemachine", "protobuf",
+    "Mono.Cecil",
 )
+#: A library's file name goes on past its name only at a separator or a version digit
+#: (``Sentry.dll``, ``Rewired_Core.dll``, ``DOTween43.dll``), so a game's ``MirrorGame`` is kept.
+_LIBRARY = re.compile("|".join(
+    re.escape(name) + ("" if name[-1] in ".-" else r"[._\-\d]") for name in _LIBRARY_NAMES
+))
 _SCRIPTS = {
     "ja": re.compile(r"[぀-ヿ㐀-鿿]"),
     "zh": re.compile(r"[㐀-鿿]"),
@@ -143,7 +150,7 @@ class UnityLayout:
         managed = self.data / "Managed"
         return sorted(
             path for path in managed.glob("*.dll")
-            if not path.name.startswith(_FRAMEWORK_PREFIXES + _LIBRARY_PREFIXES)
+            if not path.name.startswith(_FRAMEWORK_PREFIXES) and not _LIBRARY.match(path.name)
         ) if managed.is_dir() else []
 
 

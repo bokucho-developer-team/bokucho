@@ -94,6 +94,18 @@ def test_layout_leaves_out_the_libraries_a_game_ships(tmp_path):
     ]
 
 
+def test_layout_keeps_a_game_assembly_that_only_starts_like_a_library(tmp_path):
+    # Names seen in shipped games: a library ends at a separator, a version digit or one
+    # of its own longer names, so a game's ``MirrorGame`` is not taken for Mirror.
+    libraries = ["Sentry.dll", "DOTween43.dll", "DOTweenPro.dll", "Photon3Unity3D.dll",
+                 "PhotonRealtime.dll", "DissonanceVoip.dll", "spine-unity.dll",
+                 "Rewired_Windows_Lib.dll", "protobuf-net.Core.dll", "modio.UI.dll", "mcs.dll"]
+    games = ["Assembly-CSharp.dll", "MirrorGame.dll", "PhotonicPuzzle.dll", "SentryTower.dll",
+             "UniRxGame.dll"]
+    game = unity_game(tmp_path, dlls={name: [] for name in libraries + games})
+    assert [path.name for path in UnityLayout(game).assemblies()] == sorted(games)
+
+
 @pytest.mark.parametrize(
     ("text", "source", "kept"),
     [
