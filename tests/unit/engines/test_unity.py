@@ -76,6 +76,36 @@ def test_user_strings_refuses_a_file_that_is_not_an_assembly():
         user_strings(b"MZ" + b"\0" * 100)
 
 
+def test_an_assembly_without_string_literals_has_none_to_read():
+    # A library with no literal has no #US heap; extraction warned it was unreadable.
+    image = bytearray(assembly(["x"]))
+    marker = bytes(image).index(b"#US\0")
+    image[marker : marker + 4] = b"#XX\0"
+    assert user_strings(bytes(image)) == []
+
+
+def test_layout_leaves_out_the_libraries_a_game_ships(tmp_path):
+    # Their literals are log and error text: thousands of lines in an English game.
+    names = ["Assembly-CSharp.dll", "Newtonsoft.Json.dll", "Sentry.Unity.dll", "Pug.Other.dll",
+             "com.unity.multiplayer-hlapi.Runtime.dll", "Rewired_Core.dll", "DOTween.dll"]
+    game = unity_game(tmp_path, dlls={name: [] for name in names})
+    assert [path.name for path in UnityLayout(game).assemblies()] == [
+        "Assembly-CSharp.dll", "Pug.Other.dll"
+    ]
+
+
+def test_layout_keeps_a_game_assembly_that_only_starts_like_a_library(tmp_path):
+    # Names seen in shipped games: a library ends at a separator, a version digit or one
+    # of its own longer names, so a game's ``MirrorGame`` is not taken for Mirror.
+    libraries = ["Sentry.dll", "DOTween43.dll", "DOTweenPro.dll", "Photon3Unity3D.dll",
+                 "PhotonRealtime.dll", "DissonanceVoip.dll", "spine-unity.dll",
+                 "Rewired_Windows_Lib.dll", "protobuf-net.Core.dll", "modio.UI.dll", "mcs.dll"]
+    games = ["Assembly-CSharp.dll", "MirrorGame.dll", "PhotonicPuzzle.dll", "SentryTower.dll",
+             "UniRxGame.dll"]
+    game = unity_game(tmp_path, dlls={name: [] for name in libraries + games})
+    assert [path.name for path in UnityLayout(game).assemblies()] == sorted(games)
+
+
 @pytest.mark.parametrize(
     ("text", "source", "kept"),
     [
