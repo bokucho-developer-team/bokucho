@@ -1580,7 +1580,7 @@ class Api:
                 "provider": provider,
                 "model": "model-discovery",
                 "base_url": base_url or preset.base_url,
-                "api_key_env": api_key_env or preset.api_key_env,
+                "api_key_env": preset.api_key_env if api_key_env is None else api_key_env,
             }
         )
         secret = api_key

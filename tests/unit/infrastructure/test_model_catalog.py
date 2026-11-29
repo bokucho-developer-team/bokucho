@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from bokucho.application.errors import MissingCredential
 from bokucho.infrastructure import model_catalog
 from bokucho.infrastructure.model_catalog import fetch_provider_models
 from bokucho.project import TranslatorInterfaceConfig
@@ -143,3 +144,42 @@ def test_a_model_whose_name_only_holds_a_marker_inside_a_word_is_kept(
         "mattshumer/reflection-70b",
         "openai/gpt-4o-mini",
     )
+
+
+def _keyless(api_key_env: str | None) -> TranslatorInterfaceConfig:
+    return TranslatorInterfaceConfig(
+        id="test",
+        name="Keyless",
+        provider="openai",
+        model="any",
+        base_url="https://models.example/v1",
+        api_key_env=api_key_env,
+    )
+
+
+def test_an_interface_naming_no_variable_lists_models_only_with_a_stored_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "environment-secret")
+    monkeypatch.setattr(
+        model_catalog, "urlopen", lambda request, timeout: _Response(_openai_list())
+    )
+
+    with pytest.raises(MissingCredential):
+        fetch_provider_models(_keyless(""), None)
+
+
+def test_an_interface_with_no_variable_setting_uses_the_providers_variable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = []
+
+    def answer(request, timeout):
+        sent.append(request.get_header("Authorization"))
+        return _Response(_openai_list("gpt-4.1"))
+
+    monkeypatch.setenv("OPENAI_API_KEY", "environment-secret")
+    monkeypatch.setattr(model_catalog, "urlopen", answer)
+
+    assert fetch_provider_models(_keyless(None), None) == ("gpt-4.1",)
+    assert sent == ["Bearer environment-secret"]

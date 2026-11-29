@@ -77,6 +77,18 @@ def test_claude_translator_uses_explicit_key(monkeypatch):
     assert captured == {"api_key": "credential-secret"}
 
 
+def test_a_claude_interface_naming_no_variable_never_reads_the_environment(monkeypatch):
+    from bokucho.application.errors import MissingCredential
+    from bokucho.translators import claude
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "environment-secret")
+    monkeypatch.setattr(claude.anthropic, "Anthropic", lambda **kwargs: object())
+    translator = claude.ClaudeTranslator(api_key_env="")
+
+    with pytest.raises(MissingCredential):
+        _ = translator.client
+
+
 def test_local_translator_prefers_explicit_key(monkeypatch):
     from bokucho.translators import local
 
