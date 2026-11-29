@@ -13,7 +13,7 @@ from bokucho.application.projects import CreateProjectRequest, create_project, s
 from bokucho.application.translation_limits import TranslationLane
 from bokucho.infrastructure.credentials import Base64CredentialStore, interface_credential_scope
 from bokucho.model import Status, StringFile, TextUnit
-from bokucho.project import Project
+from bokucho.project import Project, TranslatorConfig
 from bokucho.translators import provider_default_base_url
 from bokucho.webapp import registry as registry_module
 from bokucho.webapp.api import Api
@@ -55,6 +55,26 @@ def _seed_project(
     project = Project.load(created["root"])
     for string_file in string_files:
         project.save_string_file(string_file, string_filename(string_file.source_file))
+    return Project.load(project.root)
+
+
+def _with_interface(project: Project, **settings: object) -> Project:
+    translator = TranslatorConfig.model_validate(
+        {
+            **project.config.translator.model_dump(),
+            "interfaces": [
+                {
+                    "id": "claude-review",
+                    "name": "Claude review",
+                    "provider": "claude",
+                    "model": "claude-sonnet-4-6",
+                    **settings,
+                }
+            ],
+            "active_interface_id": "claude-review",
+        }
+    )
+    project.save_config(project.config.model_copy(update={"translator": translator}))
     return Project.load(project.root)
 
 
@@ -295,6 +315,7 @@ def test_translate_job_registers_secrets_before_returning_and_reports_counts(
         "translate",
         [StringFile(source_file="a.lsb", units=[TextUnit(id="u1", source="こんにちは")])],
     )
+    project = _with_interface(project)
     assert "error" not in api.open_project(str(project.root))
     secret = "sk-translate-secret"
     config = project.config.translator
@@ -380,12 +401,73 @@ def test_provider_interfaces_are_saved_and_activated_independently(
     assert "error" not in activated
 
     loaded = Project.load(project.root).config.translator
-    assert {item.id for item in loaded.interfaces}.issuperset({gemini_id, claude_id})
+    assert [item.id for item in loaded.interfaces] == [gemini_id, claude_id]
     assert loaded.active_interface_id == claude_id
     assert store.get_all(
         "gemini", "https://generativelanguage.googleapis.com/v1beta/openai/"
     ) == ("gemini-secret",)
     assert store.get_all("claude", "https://api.anthropic.com") == ("claude-secret",)
+
+
+def test_a_new_project_lists_no_interface_and_none_is_active(
+    app_state, event_bus, tmp_path: Path
+) -> None:
+    api = Api(
+        app_state,
+        event_bus,
+        credential_store=Base64CredentialStore(tmp_path / "credentials.json"),
+    )
+    _open_project(api, tmp_path)
+
+    catalog = api.provider_interfaces()
+
+    assert catalog["interfaces"] == []
+    assert catalog["active_interface_id"] is None
+
+
+def test_every_interface_can_be_deleted(app_state, event_bus, tmp_path: Path) -> None:
+    api = Api(
+        app_state,
+        event_bus,
+        credential_store=Base64CredentialStore(tmp_path / "credentials.json"),
+    )
+    project = _open_project(api, tmp_path)
+    ids = [
+        api.save_provider_interface(
+            {"name": name, "provider": provider, "model": model}, f"{provider}-secret"
+        )["interface"]["id"]
+        for name, provider, model in (
+            ("Gemini", "gemini", "gemini-2.5-flash"),
+            ("Claude", "claude", "claude-sonnet-4-6"),
+        )
+    ]
+
+    results = [api.delete_provider_interface(interface_id) for interface_id in ids]
+
+    assert all("error" not in result for result in results)
+    assert results[-1]["active_interface_id"] is None
+    loaded = Project.load(project.root).config.translator
+    assert loaded.interfaces == []
+    assert loaded.active_interface_id is None
+    assert api.provider_interfaces()["interfaces"] == []
+
+
+@pytest.mark.parametrize("job", ["translate", "glossary"])
+def test_translation_jobs_need_a_chosen_interface(
+    api: Api, tmp_path: Path, job: str
+) -> None:
+    project = _seed_project(
+        api,
+        tmp_path,
+        job,
+        [StringFile(source_file="a.lsb", units=[TextUnit(id="u1", source="こんにちは")])],
+    )
+    assert "error" not in api.open_project(str(project.root))
+
+    refused = api.start_job(job)
+
+    assert refused["error"]["message"] == "Choose a translation interface first."
+    assert api.jobs.state.value == "idle"
 
 
 def test_interface_concurrency_is_saved_with_its_parameters_and_bounded(
@@ -714,8 +796,7 @@ def test_a_running_translation_shows_each_saved_file_before_it_ends(
             StringFile(source_file="b.lsb", units=[TextUnit(id="u2", source="こんにちは")]),
         ],
     )
-    translator = project.config.translator.model_copy(update={"batch_size": 1})
-    project.save_config(project.config.model_copy(update={"translator": translator}))
+    project = _with_interface(project, batch_size=1)
     assert "error" not in api.open_project(str(project.root))
     second_asked = Event()
     release = Event()

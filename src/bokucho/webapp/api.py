@@ -512,8 +512,12 @@ class Api:
             raise ValidationFailure(f"Unknown job: {name}") from None
         if options is not None and not isinstance(options, dict):
             raise ValidationFailure(f"Options for {name} must be an object.")
-        if name == "translate" and self.state.project is not None:
-            self.jobs.register_secrets(registry_module.translator_secrets(self.state.project))
+        project = self.state.project
+        if name in ("translate", "glossary") and project is not None:
+            if not project.config.translator.interfaces:
+                raise ValidationFailure("Choose a translation interface first.")
+        if name == "translate" and project is not None:
+            self.jobs.register_secrets(registry_module.translator_secrets(project))
         try:
             operation = factory(self.state, **(options or {}))
         except TypeError as error:
@@ -1373,7 +1377,6 @@ class Api:
         project = self._require_project()
         translator = project.config.translator
         interfaces = self._interface_catalog(translator)
-        active_id = translator.active_interface_id or interfaces[0].id
         return {
             "providers": [
                 {
@@ -1391,7 +1394,7 @@ class Api:
                 }
                 for interface in interfaces
             ],
-            "active_interface_id": active_id,
+            "active_interface_id": translator.active_interface_id,
         }
 
     @_wrap_errors
@@ -1409,12 +1412,9 @@ class Api:
         api_key: str | None = None,
     ) -> dict:
         project = self._require_project()
-        translator, legacy_id = self._materialize_translator(
-            project.config.translator
-        )
+        translator = project.config.translator
         interfaces = list(translator.interfaces)
-        requested_id = str(values.get("id") or "").strip()
-        interface_id = legacy_id if requested_id == "legacy" else requested_id
+        interface_id = str(values.get("id") or "").strip()
         existing = next(
             (item for item in interfaces if item.id == interface_id),
             None,
@@ -1478,18 +1478,15 @@ class Api:
     @_wrap_errors
     def activate_provider_interface(self, interface_id: str) -> dict:
         project = self._require_project()
-        translator, legacy_id = self._materialize_translator(
-            project.config.translator
-        )
-        resolved_id = legacy_id if interface_id == "legacy" else interface_id
+        translator = project.config.translator
         interfaces = list(translator.interfaces)
-        if not any(item.id == resolved_id for item in interfaces):
-            shared = self._shared_interface(resolved_id)
+        if not any(item.id == interface_id for item in interfaces):
+            shared = self._shared_interface(interface_id)
             if shared is None:
                 raise ValidationFailure(f"Unknown translator interface: {interface_id}")
             interfaces.append(shared)
-        self._save_interfaces(project, translator, interfaces, resolved_id)
-        return {"active_interface_id": resolved_id}
+        self._save_interfaces(project, translator, interfaces, interface_id)
+        return {"active_interface_id": interface_id}
 
     @_wrap_errors
     def update_provider_interface_parameters(
@@ -1506,15 +1503,12 @@ class Api:
         concurrency: int | None = None,
     ) -> dict:
         project = self._require_project()
-        translator, legacy_id = self._materialize_translator(
-            project.config.translator
-        )
-        resolved_id = legacy_id if interface_id == "legacy" else interface_id
+        translator = project.config.translator
         interfaces = list(translator.interfaces)
         existing = next(
-            (item for item in interfaces if item.id == resolved_id),
+            (item for item in interfaces if item.id == interface_id),
             None,
-        ) or self._shared_interface(resolved_id)
+        ) or self._shared_interface(interface_id)
         if existing is None:
             raise ValidationFailure(f"Unknown translator interface: {interface_id}")
         kept_unless_given = {
@@ -1545,30 +1539,25 @@ class Api:
     @_wrap_errors
     def delete_provider_interface(self, interface_id: str) -> dict:
         project = self._require_project()
-        translator, legacy_id = self._materialize_translator(
-            project.config.translator
-        )
-        resolved_id = legacy_id if interface_id == "legacy" else interface_id
-        interfaces = [item for item in translator.interfaces if item.id != resolved_id]
+        translator = project.config.translator
+        interfaces = [item for item in translator.interfaces if item.id != interface_id]
         deleted = next(
-            (item for item in translator.interfaces if item.id == resolved_id),
+            (item for item in translator.interfaces if item.id == interface_id),
             None,
-        ) or self._shared_interface(resolved_id)
+        ) or self._shared_interface(interface_id)
         if deleted is None:
             raise ValidationFailure(f"Unknown translator interface: {interface_id}")
         active_id = translator.active_interface_id
         if len(interfaces) != len(translator.interfaces):
-            if not interfaces:
-                raise ValidationFailure("At least one translator interface must remain.")
-            if active_id == resolved_id:
-                active_id = interfaces[0].id
+            if active_id == interface_id:
+                active_id = interfaces[0].id if interfaces else None
             self._save_interfaces(project, translator, interfaces, active_id)
-        self.state.settings.forget_interface(resolved_id)
+        self.state.settings.forget_interface(interface_id)
         self.credential_store.delete(
             deleted.provider,
             interface_credential_scope(deleted.id),
         )
-        return {"deleted": resolved_id, "active_interface_id": active_id}
+        return {"deleted": interface_id, "active_interface_id": active_id}
 
     @_wrap_errors
     def discover_provider_models(
@@ -1615,30 +1604,6 @@ class Api:
         models = self._model_fetcher(interface, secret)
         return {"ok": True, "models": len(models)}
 
-    def _materialize_translator(
-        self,
-        translator: TranslatorConfig,
-    ) -> tuple[TranslatorConfig, str | None]:
-        if translator.interfaces:
-            return translator, None
-
-        legacy = translator.selected_interface()
-        interface_id = uuid4().hex
-        migrated = legacy.model_copy(
-            update={
-                "id": interface_id,
-                "name": get_provider_preset(legacy.provider).label,
-            }
-        )
-        materialized = TranslatorConfig.model_validate(
-            {
-                **translator.model_dump(),
-                "interfaces": [migrated.model_dump()],
-                "active_interface_id": interface_id,
-            }
-        )
-        return materialized, interface_id
-
     def _save_interfaces(
         self,
         project: Project,
@@ -1678,11 +1643,7 @@ class Api:
         """This project's interfaces, then the library's it does not use yet."""
         library = self.state.settings.load().interfaces
         shared = {item.id: item for item in library}
-        own = (
-            list(translator.interfaces)
-            if translator.interfaces
-            else [translator.selected_interface()]
-        )
+        own = list(translator.interfaces)
         own_ids = {item.id for item in own}
         return [
             *(shared.get(item.id, item) for item in own),

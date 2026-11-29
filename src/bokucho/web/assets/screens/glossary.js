@@ -93,16 +93,17 @@ class GlossaryTable {
 
   toolbar() {
     const { t } = this.ctx;
+    this.readNamesButton = el("button", {
+      class: "btn",
+      type: "button",
+      text: t("Glossary", "Read the script for names"),
+      title: t("Glossary", "Terms already in the table keep their rendering."),
+      onClick: () => this.ctx.startJob("glossary"),
+    });
     return el("div", { class: "glossary-toolbar" }, [
       this.search,
       el("span", { class: "spacer" }),
-      el("button", {
-        class: "btn",
-        type: "button",
-        text: t("Glossary", "Read the script for names"),
-        title: t("Glossary", "Terms already in the table keep their rendering."),
-        onClick: () => this.ctx.startJob("glossary"),
-      }),
+      this.readNamesButton,
       el("button", {
         class: "btn btn-primary",
         type: "button",
@@ -256,7 +257,15 @@ class GlossaryTable {
   }
 
   async refresh() {
-    this.entries = await this.ctx.bridge.glossary_entries();
+    const [entries, catalog] = await Promise.all([
+      this.ctx.bridge.glossary_entries(),
+      this.ctx.bridge.provider_interfaces(),
+    ]);
+    this.entries = entries;
+    // Reading the script asks the chosen interface for its names.
+    this.readNamesButton.disabled = !catalog.interfaces.some(
+      (item) => item.id === catalog.active_interface_id,
+    );
     this.renderList();
   }
 }
