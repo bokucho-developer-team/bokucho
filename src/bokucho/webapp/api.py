@@ -6,7 +6,7 @@ import base64
 import logging
 import platform
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import asdict
 from functools import wraps
 from pathlib import Path, PurePosixPath
@@ -1457,8 +1457,6 @@ class Api:
         self.state.settings.remember_interface(interface)
 
         keys = split_api_keys(api_key)
-        if base is not None:
-            keys = self._keys_left_home(keys, base, interface)
         scope = self._interface_endpoint(interface)
         if (
             replace_keys
@@ -1592,10 +1590,10 @@ class Api:
                 "api_key_env": preset.api_key_env if api_key_env is None else api_key_env,
             }
         )
+        # A key typed in the form goes to the address on screen; a stored key
+        # goes only to the address it was saved for.
         secret = api_key
         stored = self._find_interface(interface_id) if interface_id else None
-        if secret and stored is not None:
-            secret = next(iter(self._keys_left_home((secret,), stored, interface)), None)
         if secret:
             self.jobs.register_secrets((secret,))
         elif stored is not None:
@@ -1735,18 +1733,6 @@ class Api:
 
     def _interface_account(self, interface: TranslatorInterfaceConfig) -> str:
         return credential_account(interface.provider, self._interface_endpoint(interface))
-
-    def _keys_left_home(
-        self,
-        keys: Sequence[str],
-        stored: TranslatorInterfaceConfig,
-        target: TranslatorInterfaceConfig,
-    ) -> list[str]:
-        """``keys`` less those held for ``stored``'s address, when ``target`` is elsewhere."""
-        if self._interface_account(stored) == self._interface_account(target):
-            return list(keys)
-        home = set(self._interface_secrets(stored))
-        return [key for key in keys if key not in home]
 
     def _interface_payload(self, interface: TranslatorInterfaceConfig) -> dict:
         return {

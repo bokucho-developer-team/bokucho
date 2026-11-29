@@ -750,7 +750,7 @@ def test_listing_models_at_an_edited_address_keeps_the_stored_key_home(
     ]
 
 
-def test_a_stored_key_the_page_sends_back_stays_home_at_an_edited_address(
+def test_a_key_typed_for_an_edited_address_is_used_and_stored_there(
     app_state, event_bus, tmp_path: Path
 ) -> None:
     store = Base64CredentialStore(tmp_path / "credentials.json")
@@ -776,8 +776,13 @@ def test_a_stored_key_the_page_sends_back_stays_home_at_an_edited_address(
     )
     api.save_provider_interface(relay, "private-key\nrelay-key")
 
-    assert calls == [("https://relay.example/v1", None)]
-    assert api.provider_interface_keys(interface_id) == {"api_keys": ["relay-key"]}
+    assert calls == [("https://relay.example/v1", "private-key")]
+    assert api.provider_interface_keys(interface_id) == {
+        "api_keys": ["private-key", "relay-key"],
+    }
+    assert store.get_all("openai-compatible-api", "https://models.example/v1") == (
+        "private-key",
+    )
 
 
 def test_saving_a_revealed_key_list_stores_exactly_that_list(
