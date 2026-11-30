@@ -716,7 +716,11 @@ class InterfaceEditor {
   // user typed or removed count as a change.
   snapshot() {
     const fields = {};
-    for (const [key, input] of Object.entries(this.parameterInputs)) fields[key] = input.value;
+    // A number field holding text it cannot read reports it as blank, so it
+    // is told apart from a field that is really empty.
+    for (const [key, input] of Object.entries(this.parameterInputs)) {
+      fields[key] = input.validity.badInput ? "<unreadable>" : input.value;
+    }
     return JSON.stringify({
       provider: this.provider?.key ?? null,
       name: this.name.value,
