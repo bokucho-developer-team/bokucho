@@ -27,6 +27,9 @@ export function mount(container, ctx) {
   const appearance = appearancePanel(ctx);
   const details = new ProjectDetails(ctx);
   const application = applicationPanel(ctx);
+  appearance.classList.add("settings-appearance");
+  details.element.classList.add("settings-details");
+  application.classList.add("settings-application");
   container.replaceChildren(el("div", { class: "settings-screen" }, [
     el("div", {
       class: "settings-head",

@@ -6656,13 +6656,51 @@ button.btn.interface-delete {
   overscroll-behavior: contain;
   padding: 16px;
   background: var(--window);
+  container-type: inline-size;
 }
 
 .settings-column {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
   gap: 16px;
   max-width: 620px;
+}
+
+/* With room, the project's details stand beside the appearance and the
+ * application settings; with more, the three panels sit side by side. The
+ * details' last row takes whatever height they need beyond the other two.
+ * The widths are in em, so a larger interface text size needs a wider pane. */
+@container (min-width: 55em) {
+  .settings-column {
+    max-width: none;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas:
+      "appearance details"
+      "application details"
+      ". details";
+  }
+
+  .settings-appearance {
+    grid-area: appearance;
+  }
+
+  .settings-details {
+    grid-area: details;
+  }
+
+  .settings-application {
+    grid-area: application;
+  }
+}
+
+@container (min-width: 82.5em) {
+  .settings-column {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: auto;
+    grid-template-areas: "appearance details application";
+  }
 }
 
 .settings-panel {
