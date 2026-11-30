@@ -65,6 +65,15 @@ export function sameAddress(first, second) {
   return endpoint(first) === endpoint(second);
 }
 
+function addressHost(address) {
+  if (!address) return null;
+  try {
+    return new URL(address).host;
+  } catch {
+    return null;
+  }
+}
+
 export function createApiKeyModelLookup(loadModels, delay = 500) {
   let pending = null;
   return (value) => {
@@ -527,14 +536,12 @@ class InterfaceEditor {
       onClick: () => this.save(),
     });
 
-    this.settingsPanels = [
-      this.connectionPanel,
-      this.ratePanel,
-      this.batchPanel,
-      this.generationPanel,
-    ];
+    this.settings = el("div", { class: "interface-detail-columns" }, [
+      el("div", { class: "interface-detail-stack" }, [this.connectionPanel, this.generationPanel]),
+      el("div", { class: "interface-detail-stack" }, [this.ratePanel, this.batchPanel]),
+    ]);
     this.body = el("div", { class: "interface-detail-body" }, [
-      el("div", { class: "interface-detail-column" }, [this.providerPanel, ...this.settingsPanels]),
+      el("div", { class: "interface-detail-column" }, [this.providerPanel, this.settings]),
     ]);
     this.foot = el("footer", { class: "interface-detail-foot" }, [
       this.deleteButton,
@@ -623,10 +630,19 @@ class InterfaceEditor {
         checked: this.provider?.key === provider.key,
       });
       input.addEventListener("change", () => this.chooseProvider(provider));
+      const host = addressHost(provider.base_url);
       return el("label", { class: "provider-choice" }, [
         input,
         providerMark(provider.key, provider.label, "provider-monogram"),
-        el("span", { class: "provider-choice-label", text: provider.label }),
+        el("span", { class: "provider-choice-text" }, [
+          el("span", { class: "provider-choice-label", text: provider.label }),
+          host
+            ? el("span", { class: "provider-choice-host", text: host, title: host })
+            : el("span", {
+              class: "provider-choice-host is-custom",
+              text: this.ctx.t("ModelSettings", "Custom address"),
+            }),
+        ]),
       ]);
     }));
   }
@@ -659,8 +675,10 @@ class InterfaceEditor {
     this.updateDirty();
   }
 
+  // Until a new interface has a provider, its settings show what comes next
+  // but take no input.
   showSettings() {
-    for (const section of this.settingsPanels) section.hidden = this.provider === null;
+    this.settings.inert = this.provider === null;
     this.foot.hidden = this.provider === null;
   }
 

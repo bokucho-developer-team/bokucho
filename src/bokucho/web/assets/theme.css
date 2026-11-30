@@ -5911,7 +5911,10 @@ mark.replace-new {
 
 .model-screen {
   --model-head-height: calc(52px * var(--font-scale));
-  --model-column: 720px;
+  --model-column: 1600px;
+  /* The body keeps the 10px scrollbar gutter, so the head and the foot end
+   * their content where the body's column ends. */
+  --model-edge: max(26px, calc(100% - var(--model-column) - 16px));
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -6123,7 +6126,7 @@ mark.replace-new {
   align-items: center;
   gap: 11px;
   height: var(--model-head-height);
-  padding: 0 max(16px, calc(100% - var(--model-column) - 16px)) 0 16px;
+  padding: 0 var(--model-edge) 0 16px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -6161,6 +6164,7 @@ mark.replace-new {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 16px;
 }
 
@@ -6169,6 +6173,35 @@ mark.replace-new {
   flex-direction: column;
   gap: 16px;
   max-width: var(--model-column);
+  container-type: inline-size;
+}
+
+/* With room for two columns, the connection and the generation settings sit
+ * beside the rate limits and batching. The widths are in em, so a larger
+ * interface text size needs a wider pane before the columns split. */
+.interface-detail-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  transition: opacity var(--quick);
+}
+
+.interface-detail-columns[inert] {
+  opacity: 0.4;
+}
+
+@container (min-width: 52.5em) {
+  .interface-detail-columns {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
+  }
+}
+
+.interface-detail-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
   container-type: inline-size;
 }
 
@@ -6182,9 +6215,22 @@ mark.replace-new {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-@container (max-width: 480px) {
-  .interface-field-grid,
-  .interface-field-grid-3 {
+/* The fields share a label row and a box row, so a label that wraps keeps
+ * the boxes and the other labels in line. */
+.interface-field-grid-3 > .settings-field {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 5px;
+}
+
+.interface-detail .field-hint {
+  text-wrap: pretty;
+}
+
+@container (max-width: 30em) {
+  .interface-field-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -6228,7 +6274,7 @@ mark.replace-new {
 
 .provider-choice-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5em), 1fr));
   gap: 8px;
 }
 
@@ -6237,7 +6283,7 @@ mark.replace-new {
   display: flex;
   align-items: center;
   gap: 9px;
-  min-height: 42px;
+  min-height: 50px;
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -6260,6 +6306,13 @@ mark.replace-new {
   outline-offset: 2px;
 }
 
+.provider-choice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .provider-choice-label {
   min-width: 0;
   font-size: calc(12px * var(--font-scale));
@@ -6268,12 +6321,31 @@ mark.replace-new {
   overflow-wrap: anywhere;
 }
 
+/* A host too long for its tile keeps its domain end in view. */
+.provider-choice-host {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-family: var(--font-family-mono);
+  font-size: calc(10.5px * var(--font-scale));
+  line-height: 1.3;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+}
+
+.provider-choice-host.is-custom {
+  font-family: inherit;
+  font-size: var(--font-size-small);
+  direction: ltr;
+}
+
 .interface-detail-foot {
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px max(16px, calc(100% - var(--model-column) - 16px)) 10px 16px;
+  padding: 10px var(--model-edge) 10px 16px;
   background: var(--surface);
   border-top: 1px solid var(--border);
 }
@@ -6745,6 +6817,7 @@ button.btn.interface-delete {
   /* The page scrolls the stacked screen, so the sticky foot must not find a
    * clipping box between itself and the page. */
   .model-screen {
+    --model-edge: 16px;
     overflow: visible;
   }
 

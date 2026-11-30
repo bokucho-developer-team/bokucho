@@ -489,6 +489,7 @@
     <message><source>Enter a whole number from {min} to {max}.</source><translation>Enter a whole number from {min} to {max}.</translation></message>
     <message><source>Enter a number from {min} to {max}.</source><translation>Enter a number from {min} to {max}.</translation></message>
     <message><source>The key typed for the other address was removed.</source><translation>The key typed for the other address was removed.</translation></message>
+    <message><source>Custom address</source><translation>Custom address</translation></message>
   </context>
   <context>
     <name>Glossary</name>
