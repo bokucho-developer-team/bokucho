@@ -843,9 +843,11 @@ class InterfaceEditor {
   }
 
   // A reply that arrives after another interface was opened, or after another
-  // key was typed, is not this form's any more.
-  stale(token, expectedKey) {
-    return token !== this.loadToken || (expectedKey && expectedKey !== this.firstKey());
+  // key or address was typed, is not this form's any more.
+  stale(token, expectedKey, address) {
+    return token !== this.loadToken
+      || !sameAddress(address, this.baseUrl.value)
+      || (expectedKey && expectedKey !== this.firstKey());
   }
 
   async loadModels(expectedKey = null) {
@@ -853,6 +855,7 @@ class InterfaceEditor {
     // A typed key goes only to the address on screen while it is still typed.
     if (expectedKey && expectedKey !== this.firstKey()) return;
     const token = this.loadToken;
+    const address = this.baseUrl.value.trim();
     this.picker.fetchButton.disabled = true;
     try {
       // Whatever is on screen, never what was last saved: a key typed into the
@@ -860,19 +863,19 @@ class InterfaceEditor {
       // one already held for the interface being edited.
       const result = await this.ctx.bridge.discover_provider_models(
         this.provider.key,
-        this.baseUrl.value.trim() || null,
+        address || null,
         expectedKey || this.firstKey() || null,
         "",
         this.item?.id ?? null,
       );
-      if (this.stale(token, expectedKey)) return;
+      if (this.stale(token, expectedKey, address)) return;
       this.picker.offer(result.models);
       this.setModelStatus(
         this.ctx.t("ModelSettings", "{count} models available.", { count: result.models.length }),
         false,
       );
     } catch (error) {
-      if (this.stale(token, expectedKey)) return;
+      if (this.stale(token, expectedKey, address)) return;
       this.setModelStatus(error.message, true);
       throw error;
     } finally {
