@@ -1054,6 +1054,7 @@ class ModelSettingsScreen {
 
   async refresh({ reload = false } = {}) {
     const asked = ++this.refreshes;
+    const shownBefore = this.selectedId;
     const catalog = await this.ctx.bridge.provider_interfaces();
     // A list read before the one on show is older than it.
     if (asked < this.shownRefresh) return;
@@ -1075,7 +1076,10 @@ class ModelSettingsScreen {
     this.renderList();
     // Typed changes outlive a refresh from elsewhere; they go only when the
     // interface they belong to is gone or the user saved or discarded them.
-    if (reload || !kept || !this.editor.isDirty()) this.loadEditor();
+    // A reload that was asked for another interface does not replace the
+    // draft of the one opened since.
+    const forced = reload && this.selectedId === shownBefore;
+    if (forced || !kept || !this.editor.isDirty()) this.loadEditor();
     else this.editor.setActive(this.isActive(this.interfaceFor(this.selectedId)));
   }
 
