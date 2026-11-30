@@ -822,6 +822,9 @@ class InterfaceEditor {
       confirmText: t("ModelSettings", "Clear keys"),
     });
     if (!confirmed) return;
+    // A key lookup started before the clear no longer belongs to this form.
+    this.loadToken += 1;
+    this.picker.fetchButton.disabled = false;
     const token = this.loadToken;
     try {
       const result = await this.ctx.bridge.clear_provider_interface_keys(this.item.id);
