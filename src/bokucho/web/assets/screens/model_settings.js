@@ -1153,9 +1153,12 @@ class ModelSettingsScreen {
     if (!confirmed) return;
     try {
       const result = await this.ctx.bridge.delete_provider_interface(item.id);
-      this.selectedId = result.active_interface_id;
-      await this.refresh({ reload: true });
-      this.focusCurrent();
+      // The user may have opened another interface while the deletion ran;
+      // its form and focus stay as they are.
+      const wasShown = this.selectedId === item.id;
+      if (wasShown) this.selectedId = result.active_interface_id;
+      await this.refresh({ reload: wasShown });
+      if (wasShown) this.focusCurrent();
     } catch (error) {
       this.editor.setStatus(error.message, true);
     }
