@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from threading import RLock
 
@@ -82,6 +83,18 @@ class Base64CredentialStore:
             if account in payload["accounts"]:
                 del payload["accounts"][account]
                 self._save(payload)
+
+    def replace(self, provider: str, endpoint: str | None, secrets: Sequence[str]) -> None:
+        """Store exactly ``secrets`` for the account; none left forgets the account."""
+        kept = tuple(dict.fromkeys(secret for secret in secrets if secret))
+        if not kept:
+            self.delete(provider, endpoint)
+            return
+        account = credential_account(provider, endpoint)
+        with _FILE_LOCK:
+            payload = self._load()
+            payload["accounts"][account] = [self._encode(key) for key in kept]
+            self._save(payload)
 
     def _load(self) -> dict[str, object]:
         if not self.path.is_file():

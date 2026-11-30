@@ -6,7 +6,7 @@ import base64
 import logging
 import platform
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import asdict
 from functools import wraps
 from pathlib import Path, PurePosixPath
@@ -132,6 +132,17 @@ def _wrap_errors(method):
             return method(self, *args, **kwargs)
         except AppError as error:
             return {"error": {"kind": error.code, "message": str(error)}}
+
+    return wrapper
+
+
+def _config_edit(method):
+    """A project's translator settings take one change at a time."""
+
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with file_lock(self._require_project().project_file):
+            return method(self, *args, **kwargs)
 
     return wrapper
 
@@ -512,8 +523,12 @@ class Api:
             raise ValidationFailure(f"Unknown job: {name}") from None
         if options is not None and not isinstance(options, dict):
             raise ValidationFailure(f"Options for {name} must be an object.")
-        if name == "translate" and self.state.project is not None:
-            self.jobs.register_secrets(registry_module.translator_secrets(self.state.project))
+        project = self.state.project
+        if name in ("translate", "glossary") and project is not None:
+            if not project.config.translator.interfaces:
+                raise ValidationFailure("Choose a translation interface first.")
+        if name == "translate" and project is not None:
+            self.jobs.register_secrets(registry_module.translator_secrets(project))
         try:
             operation = factory(self.state, **(options or {}))
         except TypeError as error:
@@ -1342,6 +1357,7 @@ class Api:
         return settings.model_dump(mode="json")
 
     @_wrap_errors
+    @_config_edit
     def save_translator_settings(
         self,
         provider: str | None = None,
@@ -1373,7 +1389,6 @@ class Api:
         project = self._require_project()
         translator = project.config.translator
         interfaces = self._interface_catalog(translator)
-        active_id = translator.active_interface_id or interfaces[0].id
         return {
             "providers": [
                 {
@@ -1391,7 +1406,7 @@ class Api:
                 }
                 for interface in interfaces
             ],
-            "active_interface_id": active_id,
+            "active_interface_id": translator.active_interface_id,
         }
 
     @_wrap_errors
@@ -1403,18 +1418,18 @@ class Api:
         return {"api_keys": list(secrets)}
 
     @_wrap_errors
+    @_config_edit
     def save_provider_interface(
         self,
         values: dict,
         api_key: str | None = None,
+        replace_keys: bool = False,
     ) -> dict:
+        """Save one interface; ``replace_keys`` makes ``api_key`` its address's whole key list."""
         project = self._require_project()
-        translator, legacy_id = self._materialize_translator(
-            project.config.translator
-        )
+        translator = project.config.translator
         interfaces = list(translator.interfaces)
-        requested_id = str(values.get("id") or "").strip()
-        interface_id = legacy_id if requested_id == "legacy" else requested_id
+        interface_id = str(values.get("id") or "").strip()
         existing = next(
             (item for item in interfaces if item.id == interface_id),
             None,
@@ -1455,12 +1470,17 @@ class Api:
         self.state.settings.remember_interface(interface)
 
         keys = split_api_keys(api_key)
-        if base is not None:
-            keys = self._keys_left_home(keys, base, interface)
-        if keys:
-            scope = self._interface_endpoint(interface)
+        scope = self._interface_endpoint(interface)
+        if (
+            replace_keys
+            and base is not None
+            and self._interface_account(base) == self._interface_account(interface)
+        ):
+            self.credential_store.replace(interface.provider, scope, keys)
+        else:
             for key in keys:
                 self.credential_store.add(interface.provider, scope, key)
+        if keys:
             self.jobs.register_secrets(tuple(keys))
         return {"interface": self._interface_payload(interface)}
 
@@ -1476,22 +1496,21 @@ class Api:
         return {"interface": self._interface_payload(interface)}
 
     @_wrap_errors
+    @_config_edit
     def activate_provider_interface(self, interface_id: str) -> dict:
         project = self._require_project()
-        translator, legacy_id = self._materialize_translator(
-            project.config.translator
-        )
-        resolved_id = legacy_id if interface_id == "legacy" else interface_id
+        translator = project.config.translator
         interfaces = list(translator.interfaces)
-        if not any(item.id == resolved_id for item in interfaces):
-            shared = self._shared_interface(resolved_id)
+        if not any(item.id == interface_id for item in interfaces):
+            shared = self._shared_interface(interface_id)
             if shared is None:
                 raise ValidationFailure(f"Unknown translator interface: {interface_id}")
             interfaces.append(shared)
-        self._save_interfaces(project, translator, interfaces, resolved_id)
-        return {"active_interface_id": resolved_id}
+        self._save_interfaces(project, translator, interfaces, interface_id)
+        return {"active_interface_id": interface_id}
 
     @_wrap_errors
+    @_config_edit
     def update_provider_interface_parameters(
         self,
         interface_id: str,
@@ -1506,15 +1525,12 @@ class Api:
         concurrency: int | None = None,
     ) -> dict:
         project = self._require_project()
-        translator, legacy_id = self._materialize_translator(
-            project.config.translator
-        )
-        resolved_id = legacy_id if interface_id == "legacy" else interface_id
+        translator = project.config.translator
         interfaces = list(translator.interfaces)
         existing = next(
-            (item for item in interfaces if item.id == resolved_id),
+            (item for item in interfaces if item.id == interface_id),
             None,
-        ) or self._shared_interface(resolved_id)
+        ) or self._shared_interface(interface_id)
         if existing is None:
             raise ValidationFailure(f"Unknown translator interface: {interface_id}")
         kept_unless_given = {
@@ -1543,32 +1559,28 @@ class Api:
         return {"interface": self._interface_payload(interface)}
 
     @_wrap_errors
+    @_config_edit
     def delete_provider_interface(self, interface_id: str) -> dict:
         project = self._require_project()
-        translator, legacy_id = self._materialize_translator(
-            project.config.translator
-        )
-        resolved_id = legacy_id if interface_id == "legacy" else interface_id
-        interfaces = [item for item in translator.interfaces if item.id != resolved_id]
+        translator = project.config.translator
+        interfaces = [item for item in translator.interfaces if item.id != interface_id]
         deleted = next(
-            (item for item in translator.interfaces if item.id == resolved_id),
+            (item for item in translator.interfaces if item.id == interface_id),
             None,
-        ) or self._shared_interface(resolved_id)
+        ) or self._shared_interface(interface_id)
         if deleted is None:
             raise ValidationFailure(f"Unknown translator interface: {interface_id}")
         active_id = translator.active_interface_id
         if len(interfaces) != len(translator.interfaces):
-            if not interfaces:
-                raise ValidationFailure("At least one translator interface must remain.")
-            if active_id == resolved_id:
-                active_id = interfaces[0].id
+            if active_id == interface_id:
+                active_id = interfaces[0].id if interfaces else None
             self._save_interfaces(project, translator, interfaces, active_id)
-        self.state.settings.forget_interface(resolved_id)
+        self.state.settings.forget_interface(interface_id)
         self.credential_store.delete(
             deleted.provider,
             interface_credential_scope(deleted.id),
         )
-        return {"deleted": resolved_id, "active_interface_id": active_id}
+        return {"deleted": interface_id, "active_interface_id": active_id}
 
     @_wrap_errors
     def discover_provider_models(
@@ -1591,13 +1603,13 @@ class Api:
                 "provider": provider,
                 "model": "model-discovery",
                 "base_url": base_url or preset.base_url,
-                "api_key_env": api_key_env or preset.api_key_env,
+                "api_key_env": preset.api_key_env if api_key_env is None else api_key_env,
             }
         )
+        # A key typed in the form goes to the address on screen; a stored key
+        # goes only to the address it was saved for.
         secret = api_key
         stored = self._find_interface(interface_id) if interface_id else None
-        if secret and stored is not None:
-            secret = next(iter(self._keys_left_home((secret,), stored, interface)), None)
         if secret:
             self.jobs.register_secrets((secret,))
         elif stored is not None:
@@ -1615,30 +1627,6 @@ class Api:
         models = self._model_fetcher(interface, secret)
         return {"ok": True, "models": len(models)}
 
-    def _materialize_translator(
-        self,
-        translator: TranslatorConfig,
-    ) -> tuple[TranslatorConfig, str | None]:
-        if translator.interfaces:
-            return translator, None
-
-        legacy = translator.selected_interface()
-        interface_id = uuid4().hex
-        migrated = legacy.model_copy(
-            update={
-                "id": interface_id,
-                "name": get_provider_preset(legacy.provider).label,
-            }
-        )
-        materialized = TranslatorConfig.model_validate(
-            {
-                **translator.model_dump(),
-                "interfaces": [migrated.model_dump()],
-                "active_interface_id": interface_id,
-            }
-        )
-        return materialized, interface_id
-
     def _save_interfaces(
         self,
         project: Project,
@@ -1646,9 +1634,11 @@ class Api:
         interfaces: list[TranslatorInterfaceConfig],
         active_id: str | None,
     ) -> None:
+        # A project with no interface keeps no mirrored interface fields.
+        base = translator if interfaces else TranslatorConfig()
         updated = TranslatorConfig.model_validate(
             {
-                **translator.model_dump(),
+                **base.model_dump(),
                 "interfaces": [item.model_dump() for item in interfaces],
                 "active_interface_id": active_id,
             }
@@ -1678,11 +1668,7 @@ class Api:
         """This project's interfaces, then the library's it does not use yet."""
         library = self.state.settings.load().interfaces
         shared = {item.id: item for item in library}
-        own = (
-            list(translator.interfaces)
-            if translator.interfaces
-            else [translator.selected_interface()]
-        )
+        own = list(translator.interfaces)
         own_ids = {item.id for item in own}
         return [
             *(shared.get(item.id, item) for item in own),
@@ -1765,18 +1751,6 @@ class Api:
 
     def _interface_account(self, interface: TranslatorInterfaceConfig) -> str:
         return credential_account(interface.provider, self._interface_endpoint(interface))
-
-    def _keys_left_home(
-        self,
-        keys: Sequence[str],
-        stored: TranslatorInterfaceConfig,
-        target: TranslatorInterfaceConfig,
-    ) -> list[str]:
-        """``keys`` less those held for ``stored``'s address, when ``target`` is elsewhere."""
-        if self._interface_account(stored) == self._interface_account(target):
-            return list(keys)
-        home = set(self._interface_secrets(stored))
-        return [key for key in keys if key not in home]
 
     def _interface_payload(self, interface: TranslatorInterfaceConfig) -> dict:
         return {

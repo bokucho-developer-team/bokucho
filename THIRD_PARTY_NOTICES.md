@@ -45,6 +45,7 @@ Bokucho source repository.
 | Pillow | Image processing | MIT-CMU |
 | lxml | LiveMaker support dependency | BSD-3-Clause |
 | simple-icons | Provider brand glyphs in the model settings screen | CC0-1.0 |
+| Lucide (lucide-static 1.82.0), the `plug` and `cpu` icons | Glyphs for the OpenAI-compatible and local providers in the model settings screen | ISC |
 | GenYoGothic2 TW, GenYoMin2 TW and GenWanMin2 TW (Regular), v2.100 | Fonts shipped in `fonts/` for typesetting pictures | SIL Open Font License 1.1 |
 | Hanazono Mincho A (`HanaMinA.ttf`), 2017-09-04 | Font shipped in `fonts/` for typesetting pictures | Hanazono Font License or SIL Open Font License 1.1 (dual) |
 | LINE Seed TW (Regular), ver02 | Font shipped in `fonts/` for typesetting pictures | SIL Open Font License 1.1 |
@@ -76,6 +77,7 @@ Upstream project and source information:
 - TorchVision: <https://github.com/pytorch/vision>
 - OpenCV: <https://github.com/opencv/opencv>; <https://github.com/opencv/opencv-python>
 - simple-icons: <https://github.com/simple-icons/simple-icons>
+- Lucide: <https://github.com/lucide-icons/lucide>
 - UIF: <https://github.com/AtomCrafty/UniversalInjectorFramework/tree/7ad6bddb566fbfdab60b7e45bffd4af920c2b559>
 - Detours: <https://github.com/microsoft/Detours>
 - JSON for Modern C++: <https://github.com/nlohmann/json>
@@ -120,6 +122,8 @@ Mincho A), `licenses/LINE-Seed-TW-OFL.txt` (LINE Seed TW), `licenses/GenEi-Antiq
 `licenses/LaMa-Apache-2.0.txt`). 851 Tegaki Zatsu ships with no license file; a summary of
 its author's terms, with where to read them, is `licenses/851-Font-Terms.txt`.
 
-The provider glyphs are the trademarks of their respective owners and are used only to
+Lucide's license text is shipped as `licenses/Lucide-ISC.txt`.
+
+The provider brand glyphs are the trademarks of their respective owners and are used only to
 identify the provider each interface connects to. Bokucho is not affiliated with, endorsed
 by, or sponsored by any of them.

@@ -57,6 +57,18 @@ def test_base64_store_does_not_add_duplicate_api_keys(tmp_path: Path) -> None:
     assert store.get_all("deepseek", "https://api.deepseek.com") == ("same-key",)
 
 
+def test_replacing_an_accounts_keys_stores_exactly_the_given_list(tmp_path: Path) -> None:
+    store = Base64CredentialStore(tmp_path / "credentials.json")
+    store.add("deepseek", "https://api.deepseek.com", "first-key")
+    store.add("deepseek", "https://api.deepseek.com", "second-key")
+
+    store.replace("deepseek", "https://api.deepseek.com", ["second-key", "third-key"])
+    assert store.get_all("deepseek", "https://api.deepseek.com") == ("second-key", "third-key")
+
+    store.replace("deepseek", "https://api.deepseek.com", [])
+    assert store.get_all("deepseek", "https://api.deepseek.com") == ()
+
+
 def test_default_credentials_path_uses_portable_root(
     monkeypatch,
     tmp_path: Path,

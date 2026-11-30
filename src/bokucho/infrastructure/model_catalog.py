@@ -35,9 +35,14 @@ def fetch_provider_models(
     secret: str | None,
 ) -> tuple[str, ...]:
     """Fetch model identifiers using the provider's documented list endpoint."""
-    key = secret or os.environ.get(
-        interface.api_key_env or provider_default_api_key_env(interface.provider)
+    # An empty variable name means the interface uses only its stored keys, as
+    # translation does; no name at all means the provider's own variable.
+    variable = (
+        provider_default_api_key_env(interface.provider)
+        if interface.api_key_env is None
+        else interface.api_key_env
     )
+    key = secret or (os.environ.get(variable) if variable else None)
     if not key and interface.provider != "local":
         raise MissingCredential(
             f"No API key is available for interface {interface.name!r}."

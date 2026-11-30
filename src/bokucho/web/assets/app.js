@@ -106,7 +106,7 @@ const dom = {
 
 const appState = { project: null, qaReport: null, translationRun: null };
 const screenHost = createScreenHost(dom.page, {
-  persistentRoutes: new Set(["strings"]),
+  persistentRoutes: new Set(["strings", "model"]),
 });
 
 // A plain, localized line for the failures a direct action can raise, keyed by
@@ -680,10 +680,7 @@ dom.jobHistoryButton.addEventListener("click", () => setJobExpanded(!jobExpanded
 // -- conflict dialog -------------------------------------------------------
 
 function showConflict(event) {
-  dom.conflictDescription.textContent = t(
-    "ConflictDialog",
-    "The file changed outside Bokucho. Choose which draft to keep.",
-  );
+  dom.conflictDescription.textContent = t("ConflictDialog", "The file changed outside Bokucho.");
   dom.conflictIdentity.textContent = `${event.file} / ${event.unit_id}`;
   // index.html ships both buttons empty; their labels only exist here.
   dom.conflictAcceptDisk.textContent = t("ConflictDialog", "Use disk value");
@@ -990,7 +987,10 @@ dom.jobStatusButton.addEventListener("click", () => {
   if (appState.project !== null) navigate("translation-dashboard");
 });
 
+// A language change drops unsaved work kept on a screen only when the user
+// agrees; otherwise the language stays.
 async function setLocale(locale) {
+  if (!(await screenHost.confirmClear())) return false;
   uiLocale = locale;
   await loadCatalog(bridge, uiLocale);
   await storeAppearance();
@@ -1001,6 +1001,7 @@ async function setLocale(locale) {
   buildSidebar();
   setJobExpanded(jobExpanded);
   renderRoute();
+  return true;
 }
 
 // -- bootstrap ---------------------------------------------------------

@@ -5,16 +5,20 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 
 import pytest
 
+from bokucho.application.contracts import NeverCancelled, NullProgressSink
+from bokucho.application.errors import ValidationFailure
 from bokucho.application.projects import CreateProjectRequest, create_project, string_filename
 from bokucho.application.translation_limits import TranslationLane
 from bokucho.infrastructure.credentials import Base64CredentialStore, interface_credential_scope
 from bokucho.model import Status, StringFile, TextUnit
-from bokucho.project import Project
+from bokucho.project import Project, TranslatorConfig
+from bokucho.sync.atomic import file_lock
 from bokucho.translators import provider_default_base_url
+from bokucho.webapp import api as api_module
 from bokucho.webapp import registry as registry_module
 from bokucho.webapp.api import Api
 from bokucho.webapp.registry import JOBS
@@ -55,6 +59,26 @@ def _seed_project(
     project = Project.load(created["root"])
     for string_file in string_files:
         project.save_string_file(string_file, string_filename(string_file.source_file))
+    return Project.load(project.root)
+
+
+def _with_interface(project: Project, **settings: object) -> Project:
+    translator = TranslatorConfig.model_validate(
+        {
+            **project.config.translator.model_dump(),
+            "interfaces": [
+                {
+                    "id": "claude-review",
+                    "name": "Claude review",
+                    "provider": "claude",
+                    "model": "claude-sonnet-4-6",
+                    **settings,
+                }
+            ],
+            "active_interface_id": "claude-review",
+        }
+    )
+    project.save_config(project.config.model_copy(update={"translator": translator}))
     return Project.load(project.root)
 
 
@@ -295,6 +319,7 @@ def test_translate_job_registers_secrets_before_returning_and_reports_counts(
         "translate",
         [StringFile(source_file="a.lsb", units=[TextUnit(id="u1", source="こんにちは")])],
     )
+    project = _with_interface(project)
     assert "error" not in api.open_project(str(project.root))
     secret = "sk-translate-secret"
     config = project.config.translator
@@ -380,12 +405,163 @@ def test_provider_interfaces_are_saved_and_activated_independently(
     assert "error" not in activated
 
     loaded = Project.load(project.root).config.translator
-    assert {item.id for item in loaded.interfaces}.issuperset({gemini_id, claude_id})
+    assert [item.id for item in loaded.interfaces] == [gemini_id, claude_id]
     assert loaded.active_interface_id == claude_id
     assert store.get_all(
         "gemini", "https://generativelanguage.googleapis.com/v1beta/openai/"
     ) == ("gemini-secret",)
     assert store.get_all("claude", "https://api.anthropic.com") == ("claude-secret",)
+
+
+def test_a_save_made_while_another_interface_is_put_in_use_keeps_both(
+    app_state, event_bus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api = Api(app_state, event_bus, credential_store=Base64CredentialStore(tmp_path / "c.json"))
+    project = _open_project(api, tmp_path)
+    values = {"provider": "claude", "model": "claude-sonnet-4-6"}
+    first = api.save_provider_interface({**values, "name": "One"})["interface"]["id"]
+    second = api.save_provider_interface({**values, "name": "Two"})["interface"]["id"]
+
+    attempted = Event()
+
+    def signal_lock(path: Path):
+        attempted.set()
+        return file_lock(path)
+
+    use = Thread(target=api.activate_provider_interface, args=(second,))
+    monkeypatch.setattr(api_module, "file_lock", signal_lock)
+    try:
+        with file_lock(project.project_file):
+            use.start()
+            assert attempted.wait(5), "Use did not reach the project config lock"
+            use.join(0.2)
+            assert use.is_alive()
+            assert "error" not in api.save_provider_interface({"id": first, "name": "Renamed"})
+    finally:
+        use.join(5)
+
+    loaded = Project.load(project.root).config.translator
+    assert not use.is_alive()
+    assert loaded.active_interface_id == second
+    assert [item.name for item in loaded.interfaces] == ["Renamed", "Two"]
+
+
+def test_a_new_project_lists_no_interface_and_none_is_active(
+    app_state, event_bus, tmp_path: Path
+) -> None:
+    api = Api(
+        app_state,
+        event_bus,
+        credential_store=Base64CredentialStore(tmp_path / "credentials.json"),
+    )
+    _open_project(api, tmp_path)
+
+    catalog = api.provider_interfaces()
+
+    assert catalog["interfaces"] == []
+    assert catalog["active_interface_id"] is None
+
+
+def test_legacy_translator_is_available_and_can_be_saved(api: Api, tmp_path: Path) -> None:
+    project = _open_project(api, tmp_path)
+    config = project.project_file.read_text(encoding="utf-8")
+    project.project_file.write_text(
+        config.replace("interfaces = []", 'base_url = "http://localhost:1234/v1"')
+        .replace('provider = "claude"', 'provider = "local"')
+        .replace('model = "claude-opus-4-8"', 'model = "legacy-model"'),
+        encoding="utf-8",
+    )
+    assert "error" not in api.open_project(str(project.root))
+
+    catalog = api.provider_interfaces()
+    (interface,) = catalog["interfaces"]
+    assert catalog["active_interface_id"] == interface["id"]
+    assert (interface["provider"], interface["model"], interface["base_url"]) == (
+        "local",
+        "legacy-model",
+        "http://localhost:1234/v1",
+    )
+    assert Project.load(project.root).config.translator.active_interface_id == interface["id"]
+    assert "error" not in api.save_provider_interface({"id": interface["id"], "name": "Migrated"})
+    assert "error" not in api.open_project(str(project.root))
+    saved = Project.load(project.root).config.translator.selected_interface()
+    assert (saved.id, saved.name, saved.provider, saved.model) == (
+        interface["id"],
+        "Migrated",
+        "local",
+        "legacy-model",
+    )
+
+
+def test_every_interface_can_be_deleted(app_state, event_bus, tmp_path: Path) -> None:
+    api = Api(
+        app_state,
+        event_bus,
+        credential_store=Base64CredentialStore(tmp_path / "credentials.json"),
+    )
+    project = _open_project(api, tmp_path)
+    ids = [
+        api.save_provider_interface(
+            {"name": name, "provider": provider, "model": model}, f"{provider}-secret"
+        )["interface"]["id"]
+        for name, provider, model in (
+            ("Gemini", "gemini", "gemini-2.5-flash"),
+            ("Claude", "claude", "claude-sonnet-4-6"),
+        )
+    ]
+
+    results = [api.delete_provider_interface(interface_id) for interface_id in ids]
+
+    assert all("error" not in result for result in results)
+    assert results[-1]["active_interface_id"] is None
+    loaded = Project.load(project.root).config.translator
+    assert loaded.interfaces == []
+    assert loaded.active_interface_id is None
+    assert loaded == TranslatorConfig()
+    assert api.provider_interfaces()["interfaces"] == []
+
+
+@pytest.mark.parametrize("job", ["translate", "glossary"])
+def test_translation_jobs_need_a_chosen_interface(
+    api: Api, tmp_path: Path, job: str
+) -> None:
+    project = _seed_project(
+        api,
+        tmp_path,
+        job,
+        [StringFile(source_file="a.lsb", units=[TextUnit(id="u1", source="こんにちは")])],
+    )
+    assert "error" not in api.open_project(str(project.root))
+
+    refused = api.start_job(job)
+
+    assert refused["error"]["message"] == "Choose a translation interface first."
+    assert api.jobs.state.value == "idle"
+
+
+@pytest.mark.parametrize("job", ["translate", "glossary"])
+def test_translation_jobs_refuse_to_run_without_a_chosen_interface(
+    api: Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, job: str
+) -> None:
+    project = _seed_project(
+        api,
+        tmp_path,
+        job,
+        [StringFile(source_file="a.lsb", units=[TextUnit(id="u1", source="こんにちは")])],
+    )
+    assert "error" not in api.open_project(str(project.root))
+    lanes_built: list[object] = []
+    monkeypatch.setattr(
+        registry_module,
+        "make_translation_lanes",
+        lambda *args, **kwargs: lanes_built.append(args),
+    )
+    operation = JOBS[job](api.state)
+
+    with pytest.raises(ValidationFailure, match="Choose a translation interface first."):
+        operation(NullProgressSink(), NeverCancelled())
+
+    assert lanes_built == []
 
 
 def test_interface_concurrency_is_saved_with_its_parameters_and_bounded(
@@ -420,6 +596,45 @@ def test_interface_concurrency_is_saved_with_its_parameters_and_bounded(
     loaded = Project.load(project.root).config.translator
     kept = next(item for item in loaded.interfaces if item.id == interface["id"])
     assert (kept.concurrency, kept.rpm) == (4, 10)
+
+
+def test_one_save_stores_an_interface_with_its_request_settings(
+    app_state, event_bus, tmp_path: Path
+) -> None:
+    api = Api(
+        app_state,
+        event_bus,
+        credential_store=Base64CredentialStore(tmp_path / "credentials.json"),
+    )
+    project = _open_project(api, tmp_path)
+    connection = {"name": "Gemini", "provider": "gemini", "model": "gemini-2.5-flash"}
+    saved = api.save_provider_interface(
+        {
+            **connection,
+            "rpm": 15,
+            "batch_size": 40,
+            "concurrency": 4,
+            "temperature": 0.3,
+            "thinking_level": "low",
+        },
+        "gemini-secret",
+    )
+    interface_id = saved["interface"]["id"]
+
+    refused = api.save_provider_interface(
+        {**connection, "id": interface_id, "rpm": 30, "concurrency": 17}, None
+    )
+    assert "error" in refused
+    kept = Project.load(project.root).config.translator.interfaces[0]
+    assert (kept.rpm, kept.batch_size, kept.concurrency) == (15, 40, 4)
+    assert (kept.temperature, kept.thinking_level) == (0.3, "low")
+
+    api.save_provider_interface(
+        {**connection, "id": interface_id, "temperature": None, "thinking_level": ""}, None
+    )
+    cleared = Project.load(project.root).config.translator.interfaces[0]
+    assert (cleared.temperature, cleared.thinking_level) == (None, None)
+    assert cleared.concurrency == 4
 
 
 def test_provider_keys_are_shared_between_projects_with_the_same_endpoint(
@@ -668,7 +883,7 @@ def test_listing_models_at_an_edited_address_keeps_the_stored_key_home(
     ]
 
 
-def test_a_stored_key_the_page_sends_back_stays_home_at_an_edited_address(
+def test_a_key_typed_for_an_edited_address_is_used_and_stored_there(
     app_state, event_bus, tmp_path: Path
 ) -> None:
     store = Base64CredentialStore(tmp_path / "credentials.json")
@@ -694,8 +909,60 @@ def test_a_stored_key_the_page_sends_back_stays_home_at_an_edited_address(
     )
     api.save_provider_interface(relay, "private-key\nrelay-key")
 
-    assert calls == [("https://relay.example/v1", None)]
-    assert api.provider_interface_keys(interface_id) == {"api_keys": ["relay-key"]}
+    assert calls == [("https://relay.example/v1", "private-key")]
+    assert api.provider_interface_keys(interface_id) == {
+        "api_keys": ["private-key", "relay-key"],
+    }
+    assert store.get_all("openai-compatible-api", "https://models.example/v1") == (
+        "private-key",
+    )
+
+
+def test_saving_a_revealed_key_list_stores_exactly_that_list(
+    app_state, event_bus, tmp_path: Path
+) -> None:
+    store = Base64CredentialStore(tmp_path / "credentials.json")
+    api = Api(app_state, event_bus, credential_store=store)
+    _open_project(api, tmp_path)
+    values = {
+        "name": "Custom",
+        "provider": "openai-compatible-api",
+        "model": "model-a",
+        "base_url": "https://models.example/v1",
+    }
+    interface_id = api.save_provider_interface(values, "first-key\nsecond-key")["interface"]["id"]
+    values["id"] = interface_id
+
+    api.save_provider_interface(values, "second-key", True)
+    assert api.provider_interface_keys(interface_id) == {"api_keys": ["second-key"]}
+
+    saved = api.save_provider_interface(values, "", True)["interface"]
+    assert api.provider_interface_keys(interface_id) == {"api_keys": []}
+    assert saved["credential_count"] == 0
+
+
+def test_a_key_list_saved_for_another_address_leaves_the_stored_keys_alone(
+    app_state, event_bus, tmp_path: Path
+) -> None:
+    store = Base64CredentialStore(tmp_path / "credentials.json")
+    api = Api(app_state, event_bus, credential_store=store)
+    _open_project(api, tmp_path)
+    values = {
+        "name": "Custom",
+        "provider": "openai-compatible-api",
+        "model": "model-a",
+        "base_url": "https://models.example/v1",
+    }
+    interface_id = api.save_provider_interface(values, "home-key")["interface"]["id"]
+
+    api.save_provider_interface(
+        {**values, "id": interface_id, "base_url": "https://relay.example/v1"},
+        "relay-key",
+        True,
+    )
+
+    assert store.get_all("openai-compatible-api", "https://models.example/v1") == ("home-key",)
+    assert store.get_all("openai-compatible-api", "https://relay.example/v1") == ("relay-key",)
 
 
 def test_a_running_translation_shows_each_saved_file_before_it_ends(
@@ -714,8 +981,7 @@ def test_a_running_translation_shows_each_saved_file_before_it_ends(
             StringFile(source_file="b.lsb", units=[TextUnit(id="u2", source="こんにちは")]),
         ],
     )
-    translator = project.config.translator.model_copy(update={"batch_size": 1})
-    project.save_config(project.config.model_copy(update={"translator": translator}))
+    project = _with_interface(project, batch_size=1)
     assert "error" not in api.open_project(str(project.root))
     second_asked = Event()
     release = Event()

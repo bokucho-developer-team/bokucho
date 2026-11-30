@@ -7,6 +7,7 @@ import tomllib
 from pathlib import Path
 from string import Formatter
 from typing import Annotated, Any
+from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
@@ -326,14 +327,33 @@ class ProjectConfig(BaseModel):
         return normalize_language_tag(value)
 
     @classmethod
-    def from_toml_dict(cls, data: dict) -> ProjectConfig:
+    def from_toml_dict(cls, data: dict, *, source: Path | None = None) -> ProjectConfig:
         """Build from a parsed ``project.toml`` mapping."""
         project = dict(data.get("project", {}))
+        translator = data.get("translator", {})
+        if (
+            isinstance(translator, dict)
+            and "interfaces" not in translator
+            and translator.get("provider")
+            and translator.get("model")
+        ):
+            # An explicit empty list marks a project with no configured interface.
+            legacy = TranslatorConfig.model_validate(translator).selected_interface()
+            # Keep reads stable before the first save without giving different
+            # projects with the same legacy settings the same library ID.
+            origin = source.resolve().as_uri() if source is not None else ""
+            interface_id = uuid5(
+                NAMESPACE_URL, f"bokucho:translator:{origin}:{legacy.model_dump_json()}"
+            )
+            translator = {
+                **translator,
+                "interfaces": [{**legacy.model_dump(), "id": interface_id.hex}],
+            }
         return cls(
             **project,
             engine=data.get("engine", {}),
             font={"sources": data.get("font", {}).get("source", [])},
-            translator=data.get("translator", {}),
+            translator=translator,
             prompts=data.get("prompts", {}),
             glossary=data.get("glossary", {}),
             images=data.get("images", {}),
@@ -369,7 +389,7 @@ class Project:
         if not project_file.is_file():
             raise FileNotFoundError(f"No {PROJECT_FILE} found in {root}")
         data = tomllib.loads(project_file.read_text(encoding="utf-8"))
-        return cls(root, ProjectConfig.from_toml_dict(data))
+        return cls(root, ProjectConfig.from_toml_dict(data, source=project_file))
 
     def load_string_files(self) -> list[StringFile]:
         """Load every neutral-format file under ``strings/``."""

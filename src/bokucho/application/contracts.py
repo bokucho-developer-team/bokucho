@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -46,6 +46,8 @@ class CredentialStore(Protocol):
     def add(self, provider: str, endpoint: str | None, secret: str) -> None: ...
 
     def delete(self, provider: str, endpoint: str | None) -> None: ...
+
+    def replace(self, provider: str, endpoint: str | None, secrets: Sequence[str]) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)

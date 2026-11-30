@@ -6,6 +6,7 @@ import logging
 from collections.abc import Mapping
 
 from bokucho.application.errors import (
+    MissingCredential,
     ProviderFailure,
     ProviderRateLimited,
     ProviderRefused,
@@ -64,6 +65,10 @@ class ClaudeTranslator(ProviderTranslator):
             key = self._secret()
             if key:
                 kwargs["api_key"] = key
+            elif self.api_key_env == "":
+                # An empty variable name means only stored keys count; the SDK
+                # would otherwise read ANTHROPIC_API_KEY on its own.
+                raise MissingCredential("No API key is available for Claude.")
             if self.base_url:
                 kwargs["base_url"] = self.base_url
             self._client = anthropic.Anthropic(**kwargs)

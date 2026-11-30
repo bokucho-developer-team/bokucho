@@ -37,10 +37,6 @@ function launcherHeader(t) {
   return el("div", { class: "page-header" }, [
     el("div", { class: "heading" }, [
       el("h1", { class: "page-title", text: t("Launcher", "Projects") }),
-      el("p", {
-        class: "page-description",
-        text: t("Launcher", "Create or resume a translation workspace."),
-      }),
     ]),
   ]);
 }

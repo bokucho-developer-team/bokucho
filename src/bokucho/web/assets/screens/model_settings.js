@@ -1,14 +1,48 @@
-// model_settings.js -- provider-first interface selection. Connection details
-// and generation limits remain behind explicit interface actions.
+// model_settings.js -- the translator interfaces: a list of the ones set up,
+// and the chosen one's connection and request settings edited in place.
 
-import { clear, el, labelControl, setChildren, uniqueId } from "../dom.js";
+import { el, labelControl, setChildren, uniqueId } from "../dom.js";
 import { confirmDialog } from "../confirm.js";
-import { describeDialog, hideDialog, showDialog, trapFocus } from "../dialog.js";
+import { icon } from "../image_editor/icons.js";
 import { providerMark } from "../provider_icons.js";
 
 const THINKING_LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
+const THINKING_LABELS = {
+  none: "Off",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+};
 // The dropdown entry that hands the model name back to a text field.
 const MODEL_CUSTOM = "__custom__";
+// The selection while the editor holds an interface that is not saved yet.
+const NEW_INTERFACE = "__new__";
+
+// A new interface starts from these, the same values the backend fills in.
+// An unset temperature or thinking level leaves the choice to the provider.
+const PARAMETER_DEFAULTS = {
+  rpm: 0,
+  tpm: 0,
+  rpd: 0,
+  batch_size: 20,
+  max_request_tokens: 10240,
+  context_units: 3,
+  concurrency: 1,
+};
+
+// The backend's bounds for each request setting; every count is a whole number.
+const PARAMETER_BOUNDS = {
+  rpm: { min: 0, max: null, whole: true },
+  tpm: { min: 0, max: null, whole: true },
+  rpd: { min: 0, max: null, whole: true },
+  batch_size: { min: 0, max: null, whole: true },
+  max_request_tokens: { min: 0, max: null, whole: true },
+  context_units: { min: 0, max: null, whole: true },
+  concurrency: { min: 1, max: 16, whole: true },
+  temperature: { min: 0, max: 2, whole: false },
+};
 
 export async function storedApiKeysText(bridge, item) {
   if (!item || item.credential_count === 0) return "";
@@ -26,11 +60,18 @@ function firstApiKey(value) {
   return "";
 }
 
-// A stored key belongs to the address it was saved for: pointing the dialog at
-// another address empties the box rather than carrying the keys along.
-export function keysForAddress(storedKeys, storedAddress, address) {
+export function sameAddress(first, second) {
   const endpoint = (value) => (value ?? "").trim().replace(/\/+$/, "").toLowerCase();
-  return endpoint(storedAddress) === endpoint(address) ? storedKeys : "";
+  return endpoint(first) === endpoint(second);
+}
+
+function addressHost(address) {
+  if (!address) return null;
+  try {
+    return new URL(address).host;
+  } catch {
+    return null;
+  }
 }
 
 export function createApiKeyModelLookup(loadModels, delay = 500) {
@@ -47,57 +88,82 @@ export function createApiKeyModelLookup(loadModels, delay = 500) {
   };
 }
 
-function field(label, input, hint = null) {
-  const children = [labelControl(el("label", { text: label }), input), input];
-  if (hint) children.push(el("span", { class: "field-hint", text: hint }));
-  return el("div", { class: "field-row" }, children);
+// Interfaces are listed in the order their providers are offered; within one
+// provider they keep the order they were added in.
+export function orderedInterfaces(providers, interfaces) {
+  const rank = new Map(providers.map((provider, index) => [provider.key, index]));
+  const rankOf = (item) => rank.get(item.provider) ?? rank.size;
+  return [...interfaces].sort((first, second) => rankOf(first) - rankOf(second));
 }
 
-function quotaPill(label, value, unlimited) {
-  return el("span", {
-    class: "quota-pill",
-    text: `${label} ${value || unlimited}`,
-  });
+export function parameterFields(item) {
+  const fields = {};
+  for (const [key, fallback] of Object.entries(PARAMETER_DEFAULTS)) {
+    fields[key] = String(item?.[key] ?? fallback);
+  }
+  fields.temperature = item?.temperature == null ? "" : String(item.temperature);
+  fields.thinking_level = item?.thinking_level ?? "";
+  return fields;
+}
+
+// A blank count is zero, except concurrency, where one request at a time is
+// the least there is.
+export function parameterValues(fields) {
+  const values = {};
+  for (const key of Object.keys(PARAMETER_DEFAULTS)) {
+    const text = fields[key].trim();
+    values[key] = text === "" ? (key === "concurrency" ? 1 : 0) : Number(text);
+  }
+  values.temperature = fields.temperature.trim() === "" ? null : Number(fields.temperature);
+  values.thinking_level = fields.thinking_level || null;
+  return values;
+}
+
+// The first request setting the backend would refuse, with its bounds. A blank
+// field takes its default, so it is never the problem.
+export function parameterProblem(fields) {
+  for (const [key, bounds] of Object.entries(PARAMETER_BOUNDS)) {
+    const text = fields[key].trim();
+    if (text === "") continue;
+    const value = Number(text);
+    const whole = !bounds.whole || Number.isInteger(value);
+    const inRange = value >= bounds.min && (bounds.max === null || value <= bounds.max);
+    if (!whole || !inRange) return { key, ...bounds };
+  }
+  return null;
+}
+
+function isFormControl(node) {
+  return ["INPUT", "SELECT", "TEXTAREA"].includes(node.tagName);
+}
+
+function field(label, control, hint = null) {
+  const caption = isFormControl(control)
+    ? labelControl(el("label", { class: "settings-field-label", text: label }), control)
+    : el("span", { class: "settings-field-label", text: label });
+  return el("div", { class: "settings-field" }, [
+    caption,
+    control,
+    hint ? el("span", { class: "field-hint", text: hint }) : null,
+  ]);
+}
+
+function panel(title, children) {
+  return el("section", { class: "settings-panel" }, [
+    el("div", { class: "settings-panel-head", text: title }),
+    el("div", { class: "settings-panel-body" }, children),
+  ]);
 }
 
 function numberInput(min, step, max = null) {
   return el("input", { type: "number", min, max, step });
 }
 
-function modalShell(id, title, children, onClose) {
-  const dialog = el("div", { id, class: "modal-overlay", hidden: true }, [
-    el("div", { class: "modal-panel interface-dialog" }, [title, ...children]),
-  ]);
-  describeDialog(dialog, { labelledBy: title.id });
-  trapFocus(dialog, { onEscape: onClose });
-  dialog.addEventListener("click", (event) => {
-    if (event.target === dialog) onClose();
-  });
-  return dialog;
-}
-
-function actionButton(label, action, destructive = false) {
-  return el("button", {
-    class: destructive
-      ? "interface-action interface-action-destructive"
-      : "interface-action",
-    type: "button",
-    text: label,
-    "data-action": action,
-  });
-}
-
-async function runAction(action, errorTarget) {
-  try {
-    await action();
-  } catch (error) {
-    errorTarget.textContent = error.message;
-  }
-}
-
-function showFailure(target, error) {
-  target.textContent = error.message;
-  target.hidden = false;
+function presetFor(providers, key) {
+  return (
+    providers.find((provider) => provider.key === key) ??
+    { key, label: key, base_url: null }
+  );
 }
 
 export function mount(container, ctx) {
@@ -105,7 +171,14 @@ export function mount(container, ctx) {
   container.replaceChildren(screen.element);
   const refresh = () => screen.refresh();
   refresh().catch((error) => ctx.showError(error));
-  return { refresh, unmount() {} };
+  return {
+    refresh,
+    unmount: () => screen.editor.lookUpModels(""),
+    confirmDiscard: () =>
+      screen.confirmDiscard(
+        ctx.t("ModelSettings", "The Model screen has unsaved changes. Discard them?"),
+      ),
+  };
 }
 
 // The model list is a menu of whatever the provider reports, with a last
@@ -113,9 +186,10 @@ export function mount(container, ctx) {
 // catalogue at all. It is one split button: the value half opens the menu of
 // what the provider reported, the chevron half re-asks the provider first.
 class ModelPicker {
-  constructor(ctx, onFetch) {
+  constructor(ctx, onFetch, onChange) {
     const { t } = ctx;
     this.ctx = ctx;
+    this.onChange = onChange;
     this.selected = MODEL_CUSTOM;
     this.value = el("span", { class: "model-split-value mono" });
     this.trigger = el("button", {
@@ -133,7 +207,7 @@ class ModelPicker {
       title: t("ModelSettings", "Fetch models"),
       "aria-label": t("ModelSettings", "Fetch models"),
       onClick: onFetch,
-    }, [el("span", { class: "provider-chevron", text: "v" })]);
+    }, [icon("chevron")]);
     this.menu = el("div", { class: "model-menu", role: "menu", hidden: true });
     this.split = el("div", {
       class: "model-split-button",
@@ -143,11 +217,14 @@ class ModelPicker {
     this.custom = el("input", {
       type: "text",
       autocomplete: "off",
+      spellcheck: "false",
+      class: "mono",
       placeholder: t("ModelSettings", "Model identifier"),
       hidden: true,
     });
-    // The menu sits in the field column, in flow. The dialog panel scrolls, and
-    // it clips anything positioned outside that flow at its own edge.
+    this.custom.addEventListener("input", () => this.onChange());
+    // The menu sits in the field column, in flow, so it pushes the fields below
+    // it down rather than spilling over them.
     this.element = el("div", { class: "model-field" }, [this.split, this.menu, this.custom]);
     this.element.addEventListener("keydown", (event) => this.onKeydown(event));
     // Leaving the control at all closes it, which covers a click outside as well
@@ -181,6 +258,7 @@ class ModelPicker {
     for (const item of this.menu.children) {
       item.setAttribute("aria-checked", String(item.dataset.model === model));
     }
+    this.onChange();
   }
 
   moveFocus(step) {
@@ -195,13 +273,29 @@ class ModelPicker {
   }
 
   setModels(models, selected) {
+    this.renderMenu(models, selected);
+    this.custom.value = "";
+    this.choose(selected || MODEL_CUSTOM);
+  }
+
+  // A list fetched from the provider only adds entries: the model chosen, or
+  // the name being typed, stays as it is.
+  offer(models) {
+    const refocus = this.menu.contains(document.activeElement);
+    this.renderMenu(models, this.selected === MODEL_CUSTOM ? "" : this.selected);
+    this.choose(this.selected);
+    if (refocus) {
+      (this.menu.querySelector('[aria-checked="true"]') ?? this.menu.firstElementChild)?.focus();
+    }
+  }
+
+  renderMenu(models, selected) {
     const known = [...new Set([...models, selected].filter(Boolean))];
     const entries = [
       ...known.map((model) => [model, model]),
       [MODEL_CUSTOM, this.ctx.t("ModelSettings", "Type a model name")],
     ];
     setChildren(this.menu, entries.map(([model, label]) => this.menuItem(model, label)));
-    this.choose(selected || known[0] || MODEL_CUSTOM);
   }
 
   menuItem(model, label) {
@@ -223,6 +317,8 @@ class ModelPicker {
   }
 
   onKeydown(event) {
+    // The typed name's own field keeps its arrow keys for the caret.
+    if (event.target === this.custom && event.key !== "Escape") return;
     if (event.key === "Escape") {
       if (this.menu.hidden) return;
       event.preventDefault();
@@ -241,215 +337,121 @@ class ModelPicker {
   }
 }
 
-class ConnectionDialog {
-  constructor(ctx, { close, saved }) {
+// One interface, saved or still being added: its identity in the head, its
+// connection and request settings in the body, and one Save in the foot.
+class InterfaceEditor {
+  constructor(ctx, actions) {
     const { t } = ctx;
     this.ctx = ctx;
-    this.saved = saved;
-    this.target = null;
-    // The keys the dialog filled in, and the address they were stored for.
+    this.actions = actions;
+    this.providers = [];
+    this.provider = null;
+    this.item = null;
+    this.loadToken = 0;
+    this.baseline = "";
+    // The keys the form revealed, the address they were stored for, and what
+    // the box held there while the form points at another address.
     this.storedKeys = "";
     this.storedAddress = "";
-    this.title = el("h2", { class: "modal-title", id: uniqueId("interface-connection-title") });
-    this.provider = el("div", { class: "interface-provider-lock" });
-    this.name = el("input", { type: "text" });
-    this.baseUrl = el("input", { type: "url", placeholder: "provider.example/v1" });
+    this.keysRevealed = false;
+    this.awayFromStored = false;
+    this.keysAtStored = "";
+    this.choiceName = uniqueId("interface-provider");
+
+    this.mark = el("span", { class: "interface-detail-mark-slot" });
+    this.heading = el("h2", { class: "interface-detail-name", id: uniqueId("interface-detail-title") });
+    this.subtitle = el("span", { class: "interface-detail-sub" });
+    this.inUse = el("span", { class: "interface-in-use", text: t("ModelSettings", "In use") });
+    this.useButton = el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: t("ModelSettings", "Use interface"),
+      onClick: () => this.actions.use(this.item),
+    });
+    this.head = el("header", { class: "interface-detail-head" }, [
+      this.mark,
+      el("div", { class: "interface-detail-identity" }, [this.heading, this.subtitle]),
+      this.inUse,
+      this.useButton,
+    ]);
+
+    this.providerChoices = el("div", {
+      class: "provider-choice-grid",
+      role: "radiogroup",
+      "aria-label": t("ModelSettings", "Providers"),
+    });
+    this.providerPanel = panel(t("ModelSettings", "Providers"), [this.providerChoices]);
+
+    this.name = el("input", { type: "text", autocomplete: "off" });
+    this.baseUrl = el("input", {
+      type: "url",
+      autocomplete: "off",
+      spellcheck: "false",
+      placeholder: "provider.example/v1",
+    });
     this.apiKey = el("textarea", {
-      rows: "4",
+      rows: "3",
       autocomplete: "off",
       spellcheck: "false",
       class: "mono api-key-input",
       placeholder: t("ModelSettings", "One key per line, or separated by commas"),
     });
-    // The chevron half re-asks the provider, then shows the list either way: a
-    // refusal is already spelled out in the dialog by loadModels.
-    this.picker = new ModelPicker(ctx, async () => {
-      await this.loadModels().catch(() => {});
-      this.picker.setMenuOpen(true);
+    this.keyCount = el("span", { class: "interface-key-count" });
+    this.revealButton = el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: t("ModelSettings", "Edit keys"),
+      onClick: () => this.revealKeys(),
     });
-    this.credentialHint = el("span", { class: "field-hint" });
-    this.error = el("p", { class: "severity-error", hidden: true });
     this.clearKeysButton = el("button", {
       class: "btn btn-sm",
       type: "button",
       text: t("ModelSettings", "Clear keys"),
-      hidden: true,
       onClick: () => this.clearKeys(),
     });
-    this.element = modalShell("interface-connection-dialog", this.title, this.fields(close), () => close(this.element));
-    const lookUpModels = createApiKeyModelLookup((key) => {
-      this.loadModels(key).catch(() => {});
+    this.keyStored = el("div", { class: "interface-key-stored" }, [
+      this.keyCount,
+      this.revealButton,
+      this.clearKeysButton,
+    ]);
+    this.picker = new ModelPicker(
+      ctx,
+      async () => {
+        const token = this.loadToken;
+        await this.loadModels().catch(() => {});
+        if (token === this.loadToken) this.picker.setMenuOpen(true);
+      },
+      () => this.updateDirty(),
+    );
+    this.modelStatus = el("span", { class: "interface-model-status", role: "status" });
+    this.testButton = el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: t("ModelSettings", "Test interface"),
+      onClick: () => this.test(),
     });
-    this.baseUrl.addEventListener("input", () => this.followAddress());
-    this.apiKey.addEventListener("input", () => lookUpModels(this.apiKey.value));
-  }
-
-  fields(close) {
-    const { t } = this.ctx;
-    return [
-      this.provider,
-      field(t("ModelSettings", "Interface name"), this.name),
-      field(t("ModelSettings", "Base URL"), this.baseUrl),
-      field(
-        t("ModelSettings", "API keys"),
-        this.apiKey,
-        t(
-          "ModelSettings",
-          "Adds a key. Several are used in parallel, each with its own quota.",
-        ),
-      ),
-      field(t("ModelSettings", "Model name"), this.picker.element),
-      el("div", { class: "model-fetch-row" }, [this.credentialHint, this.clearKeysButton]),
-      this.error,
-      el("div", { class: "modal-actions" }, [
-        el("button", { class: "btn", type: "button", text: t("Common", "Cancel"), onClick: () => close(this.element) }),
-        el("button", { class: "btn btn-primary", type: "button", text: t("Common", "Save"), onClick: () => this.save() }),
+    const keysLabel = labelControl(
+      el("label", { class: "settings-field-label", text: t("ModelSettings", "API keys") }),
+      this.apiKey,
+    );
+    this.connectionPanel = panel(t("ModelSettings", "Connection"), [
+      el("div", { class: "interface-field-grid" }, [
+        field(t("ModelSettings", "Interface name"), this.name),
+        field(t("ModelSettings", "Base URL"), this.baseUrl),
       ]),
-    ];
-  }
+      el("div", { class: "settings-field" }, [
+        keysLabel,
+        this.keyStored,
+        this.apiKey,
+        el("span", {
+          class: "field-hint",
+          text: t("ModelSettings", "Several keys run in parallel, each with its own quota."),
+        }),
+      ]),
+      field(t("ModelSettings", "Model name"), this.picker.element),
+      el("div", { class: "interface-model-row" }, [this.modelStatus, this.testButton]),
+    ]);
 
-  // Listing models takes one key, not the list: the first one typed, or none,
-  // which falls back to whatever the interface already holds.
-  firstKey() {
-    return firstApiKey(this.apiKey.value);
-  }
-
-  storedCountHint(count) {
-    this.credentialHint.textContent = this.ctx.t("ModelSettings", "{count} API keys stored", { count });
-  }
-
-  open(provider, item) {
-    const { t } = this.ctx;
-    this.target = { provider, item };
-    this.title.textContent = item
-      ? t("ModelSettings", "Edit interface")
-      : t("ModelSettings", "Add interface");
-    this.provider.textContent = provider.label;
-    this.name.value = item?.name ?? provider.label;
-    this.baseUrl.value = item?.base_url ?? provider.base_url ?? "";
-    this.apiKey.value = "";
-    this.storedKeys = "";
-    this.storedAddress = this.baseUrl.value;
-    this.picker.setMenuOpen(false);
-    this.picker.setModels([], item?.model ?? "");
-    if (item) this.storedCountHint(item.credential_count);
-    else this.credentialHint.textContent = t("ModelSettings", "Enter a key to fetch models.");
-    this.clearKeysButton.hidden = !item || item.credential_count === 0;
-    this.error.hidden = true;
-    return item && item.credential_count > 0 ? item : null;
-  }
-
-  async fillStoredKeys(item) {
-    try {
-      this.storedKeys = await storedApiKeysText(this.ctx.bridge, item);
-      this.apiKey.value = this.storedKeys;
-    } catch (error) {
-      showFailure(this.error, error);
-    }
-    this.loadModels().catch(() => {});
-  }
-
-  // A reply that arrives after the dialog closed, or after another key was
-  // typed, is not this dialog's any more.
-  stale(expectedKey) {
-    return this.element.hidden || (expectedKey && expectedKey !== this.firstKey());
-  }
-
-  async loadModels(expectedKey = null) {
-    if (!this.target || this.stale(expectedKey)) return;
-    this.picker.fetchButton.disabled = true;
-    this.error.hidden = true;
-    try {
-      const { provider, item } = this.target;
-      // Whatever is on screen, never what was last saved: a key typed into the
-      // dialog is used before it is stored, and a blank key falls back to the
-      // one already held for the interface being edited.
-      const result = await this.ctx.bridge.discover_provider_models(
-        provider.key,
-        this.baseUrl.value.trim() || null,
-        expectedKey || this.firstKey() || null,
-        "",
-        item?.id ?? null,
-      );
-      if (this.stale(expectedKey)) return;
-      this.picker.setModels(result.models, this.picker.current());
-      this.credentialHint.textContent = this.ctx.t(
-        "ModelSettings",
-        "{count} models available.",
-        { count: result.models.length },
-      );
-    } catch (error) {
-      if (this.stale(expectedKey)) return;
-      showFailure(this.error, error);
-      throw error;
-    } finally {
-      this.picker.fetchButton.disabled = false;
-    }
-  }
-
-  followAddress() {
-    if (!this.storedKeys) return;
-    const address = this.baseUrl.value.trim() || this.target?.provider.base_url;
-    const kept = keysForAddress(this.storedKeys, this.storedAddress, address);
-    if (!kept && this.apiKey.value === this.storedKeys) {
-      this.apiKey.value = "";
-      this.credentialHint.textContent = this.ctx.t(
-        "ModelSettings",
-        "Stored keys stay with their own address. Enter a key for this one.",
-      );
-    } else if (kept && this.apiKey.value === "") {
-      this.apiKey.value = this.storedKeys;
-      this.storedCountHint(this.target.item.credential_count);
-    }
-  }
-
-  async save() {
-    if (!this.target) return;
-    this.error.hidden = true;
-    try {
-      const { provider, item } = this.target;
-      await this.ctx.bridge.save_provider_interface(
-        {
-          id: item?.id ?? null,
-          name: this.name.value.trim(),
-          provider: provider.key,
-          model: this.picker.current(),
-          base_url: this.baseUrl.value.trim() || null,
-          api_key_env: "",
-        },
-        this.apiKey.value || null,
-      );
-      hideDialog(this.element);
-      await this.saved();
-    } catch (error) {
-      showFailure(this.error, error);
-    }
-  }
-
-  async clearKeys() {
-    const item = this.target?.item;
-    if (!item) return;
-    try {
-      const result = await this.ctx.bridge.clear_provider_interface_keys(item.id);
-      this.target = { ...this.target, item: result.interface };
-      this.storedKeys = await storedApiKeysText(this.ctx.bridge, result.interface);
-      this.apiKey.value = this.storedKeys;
-      this.storedCountHint(result.interface.credential_count);
-      this.clearKeysButton.hidden = true;
-      await this.saved({ keepOpen: true });
-    } catch (err) {
-      this.ctx.showError(err);
-    }
-  }
-}
-
-class LimitsDialog {
-  constructor(ctx, { close, saved }) {
-    const { t } = ctx;
-    this.ctx = ctx;
-    this.saved = saved;
-    this.target = null;
-    this.title = el("h2", { class: "modal-title", id: uniqueId("interface-limits-title") });
     this.rpm = numberInput("0", "1");
     this.tpm = numberInput("0", "1");
     this.rpd = numberInput("0", "1");
@@ -458,96 +460,553 @@ class LimitsDialog {
     this.contextUnits = numberInput("0", "1");
     this.concurrency = numberInput("1", "1", "16");
     this.temperature = numberInput("0", "0.1", "2");
-    this.thinking = el("select", {}, THINKING_LEVELS.map((level) => el("option", { value: level, text: level })));
-    this.error = el("p", { class: "severity-error", hidden: true });
-    this.element = modalShell("interface-limits-dialog", this.title, [
-      el("div", { class: "limit-field-grid" }, this.fields()),
-      el("p", {
-        class: "field-hint",
-        text: t(
-          "ModelSettings",
-          "Token counts come from tiktoken, an estimate for providers with their own tokenizer.",
-        ),
-      }),
-      this.error,
-      el("div", { class: "modal-actions" }, [
-        el("button", { class: "btn", type: "button", text: t("Common", "Cancel"), onClick: () => close(this.element) }),
-        el("button", { class: "btn btn-primary", type: "button", text: t("Common", "Save"), onClick: () => this.save() }),
+    this.temperature.placeholder = t("ModelSettings", "Provider default");
+    this.thinking = el("select", {}, [
+      el("option", { value: "", text: t("ModelSettings", "Provider default") }),
+      ...THINKING_LEVELS.map((level) =>
+        el("option", { value: level, text: t("ModelSettings", THINKING_LABELS[level]) }),
+      ),
+    ]);
+    this.parameterInputs = {
+      rpm: this.rpm,
+      tpm: this.tpm,
+      rpd: this.rpd,
+      batch_size: this.batchSize,
+      max_request_tokens: this.maxRequestTokens,
+      context_units: this.contextUnits,
+      concurrency: this.concurrency,
+      temperature: this.temperature,
+      thinking_level: this.thinking,
+    };
+    this.ratePanel = panel(t("ModelSettings", "Rate limits"), [
+      el("div", { class: "interface-field-grid interface-field-grid-3" }, [
+        field(t("ModelSettings", "Requests per minute (RPM)"), this.rpm),
+        field(t("ModelSettings", "Input tokens per minute (TPM)"), this.tpm),
+        field(t("ModelSettings", "Requests per day (RPD)"), this.rpd),
       ]),
-    ], () => close(this.element));
+      el("span", { class: "field-hint", text: t("ModelSettings", "0 means unlimited.") }),
+    ]);
+    this.batchPanel = panel(t("ModelSettings", "Batching"), [
+      el("div", { class: "interface-field-grid" }, [
+        field(
+          t("ModelSettings", "Tokens per request"),
+          this.maxRequestTokens,
+          t("ModelSettings", "A sentence stays whole; 0 sets no budget."),
+        ),
+        field(
+          t("ModelSettings", "Maximum sentences per request"),
+          this.batchSize,
+          t("ModelSettings", "0 leaves the token budget in charge."),
+        ),
+        field(t("ModelSettings", "Preceding lines as context"), this.contextUnits),
+        field(
+          t("ModelSettings", "Concurrent requests per key"),
+          this.concurrency,
+          t("ModelSettings", "Multiplied by the number of keys; RPM and TPM still apply."),
+        ),
+      ]),
+      el("span", {
+        class: "field-hint",
+        text: t("ModelSettings", "Token counts are estimates for providers with their own tokenizer."),
+      }),
+    ]);
+    this.generationPanel = panel(t("ModelSettings", "Generation"), [
+      el("div", { class: "interface-field-grid" }, [
+        field(t("ModelSettings", "Temperature"), this.temperature),
+        field(t("ModelSettings", "Thinking level"), this.thinking),
+      ]),
+    ]);
+
+    this.deleteButton = el("button", {
+      class: "btn interface-delete",
+      type: "button",
+      text: t("ModelSettings", "Delete interface"),
+      onClick: () => this.actions.remove(this.item),
+    });
+    this.status = el("span", { class: "interface-save-status", role: "status" });
+    this.cancelButton = el("button", {
+      class: "btn",
+      type: "button",
+      text: t("Common", "Cancel"),
+      // A new interface goes back to choosing its provider, and the foot with
+      // it, so focus moves to that choice instead.
+      onClick: () => {
+        this.reload();
+        const target = this.foot.hidden ? this.providerChoices.querySelector("input") : this.saveButton;
+        target?.focus();
+      },
+    });
+    this.saveButton = el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: t("Common", "Save"),
+      onClick: () => this.save(),
+    });
+
+    this.settings = el("div", { class: "interface-detail-columns" }, [
+      el("div", { class: "interface-detail-stack" }, [this.connectionPanel, this.generationPanel]),
+      el("div", { class: "interface-detail-stack" }, [this.ratePanel, this.batchPanel]),
+    ]);
+    this.body = el("div", { class: "interface-detail-body" }, [
+      el("div", { class: "interface-detail-column" }, [this.providerPanel, this.settings]),
+    ]);
+    this.foot = el("footer", { class: "interface-detail-foot" }, [
+      this.deleteButton,
+      this.status,
+      this.cancelButton,
+      this.saveButton,
+    ]);
+    this.element = el("section", {
+      class: "interface-detail",
+      "aria-labelledby": this.heading.id,
+    }, [this.head, this.body, this.foot]);
+
+    this.lookUpModels = createApiKeyModelLookup((key) => {
+      this.loadModels(key).catch(() => {});
+    });
+    this.body.addEventListener("input", () => this.updateDirty());
+    this.body.addEventListener("change", () => this.updateDirty());
+    this.baseUrl.addEventListener("input", () => this.followAddress());
+    this.apiKey.addEventListener("input", () => this.lookUpModels(this.apiKey.value));
   }
 
-  fields() {
+  load(providers, provider, item, active) {
+    if ((item?.id ?? null) !== (this.item?.id ?? null)) this.body.scrollTop = 0;
+    this.lookUpModels("");
+    this.loadToken += 1;
+    this.picker.fetchButton.disabled = false;
+    this.providers = providers;
+    this.provider = provider;
+    this.item = item;
+    this.name.value = item?.name ?? "";
+    this.baseUrl.value = item?.base_url ?? provider?.base_url ?? "";
+    const fields = parameterFields(item);
+    for (const [key, input] of Object.entries(this.parameterInputs)) input.value = fields[key];
+    this.picker.setMenuOpen(false);
+    this.picker.setModels([], item?.model ?? "");
+    this.setModelStatus(this.connectionPrompt(Boolean(item?.credential_count)), false);
+    this.setStatus("", false);
+    this.renderProviderChoices();
+    this.renderHead(active);
+    this.resetKeys();
+    this.showSettings();
+    this.deleteButton.hidden = item === null;
+    this.baseline = this.snapshot();
+    this.updateDirty();
+  }
+
+  reload() {
+    this.load(this.providers, this.provider && this.item ? this.provider : null, this.item, this.active);
+  }
+
+  renderHead(active) {
     const { t } = this.ctx;
-    const unlimitedHint = t("ModelSettings", "0 means unlimited.");
-    return [
-      field(t("ModelSettings", "Requests per minute (RPM)"), this.rpm, unlimitedHint),
-      field(t("ModelSettings", "Input tokens per minute (TPM)"), this.tpm, unlimitedHint),
-      field(t("ModelSettings", "Requests per day (RPD)"), this.rpd, unlimitedHint),
-      field(
-        t("ModelSettings", "Tokens per request"),
-        this.maxRequestTokens,
-        t("ModelSettings", "A sentence stays whole; 0 sets no budget."),
-      ),
-      field(
-        t("ModelSettings", "Maximum sentences per request"),
-        this.batchSize,
-        t("ModelSettings", "0 leaves the token budget in charge."),
-      ),
-      field(
-        t("ModelSettings", "Preceding lines as context"),
-        this.contextUnits,
-        t("ModelSettings", "Sent read-only so a task starting mid-scene has continuity."),
-      ),
-      field(
-        t("ModelSettings", "Concurrent requests per key"),
-        this.concurrency,
-        t("ModelSettings", "Multiplied by the number of keys; RPM and TPM still apply."),
-      ),
-      field(t("ModelSettings", "Temperature"), this.temperature),
-      field(t("ModelSettings", "Thinking level"), this.thinking),
-    ];
+    this.active = active;
+    const item = this.item;
+    setChildren(
+      this.mark,
+      item ? providerMark(item.provider, this.provider.label, "interface-detail-mark") : null,
+    );
+    this.mark.hidden = item === null;
+    this.heading.textContent = item ? item.name : t("ModelSettings", "Add interface");
+    this.subtitle.textContent = item
+      ? `${this.provider.label} / ${item.model}`
+      : (this.provider?.label ?? "");
+    this.subtitle.hidden = !this.subtitle.textContent;
+    this.inUse.hidden = !item || !active;
+    this.useButton.hidden = !item || active;
   }
 
-  open(item) {
-    this.target = item;
-    this.title.textContent = this.ctx.t(
-      "ModelSettings",
-      "Adjust parameters for {name}",
-      { name: item.name },
-    );
-    this.rpm.value = item.rpm ?? 0;
-    this.tpm.value = item.tpm ?? 0;
-    this.rpd.value = item.rpd ?? 0;
-    this.batchSize.value = item.batch_size ?? 20;
-    this.maxRequestTokens.value = item.max_request_tokens ?? 10240;
-    this.contextUnits.value = item.context_units ?? 3;
-    this.concurrency.value = item.concurrency ?? 1;
-    this.temperature.value = item.temperature ?? "";
-    this.thinking.value = item.thinking_level ?? "none";
-    this.error.hidden = true;
+  setActive(active) {
+    this.renderHead(active);
+  }
+
+  renderProviderChoices() {
+    this.providerPanel.hidden = this.item !== null;
+    if (this.item !== null) return;
+    setChildren(this.providerChoices, this.providers.map((provider) => {
+      const input = el("input", {
+        type: "radio",
+        class: "visually-hidden",
+        name: this.choiceName,
+        value: provider.key,
+        checked: this.provider?.key === provider.key,
+      });
+      input.addEventListener("change", () => this.chooseProvider(provider));
+      const host = addressHost(provider.base_url);
+      return el("label", { class: "provider-choice" }, [
+        input,
+        providerMark(provider.key, provider.label, "provider-monogram"),
+        el("span", { class: "provider-choice-text" }, [
+          el("span", { class: "provider-choice-label", text: provider.label }),
+          host
+            ? el("span", { class: "provider-choice-host", text: host, title: host })
+            : el("span", {
+              class: "provider-choice-host is-custom",
+              text: this.ctx.t("ModelSettings", "Custom address"),
+            }),
+        ]),
+      ]);
+    }));
+  }
+
+  // A new interface takes its name and address from the provider it is for,
+  // until the user writes their own. Models belong to one provider, so the
+  // choice of model starts over; a typed key is sent to the new provider only
+  // when the user asks for its models.
+  chooseProvider(provider) {
+    const previous = this.provider;
+    if (!this.name.value.trim() || this.name.value === previous?.label) {
+      this.name.value = provider.label;
+    }
+    if (!this.baseUrl.value.trim() || this.baseUrl.value === (previous?.base_url ?? "")) {
+      this.baseUrl.value = provider.base_url ?? "";
+    }
+    this.lookUpModels("");
+    this.loadToken += 1;
+    this.picker.fetchButton.disabled = false;
+    this.provider = provider;
+    this.storedAddress = this.baseUrl.value;
+    this.picker.setMenuOpen(false);
+    this.picker.setModels([], "");
+    this.setModelStatus(this.connectionPrompt(Boolean(this.firstKey())), false);
+    this.renderHead(false);
+    this.showSettings();
+    this.updateDirty();
+  }
+
+  // The Local provider lists its models without a key.
+  connectionPrompt(hasKey) {
+    const { t } = this.ctx;
+    if (!this.provider) return "";
+    if (this.provider.key === "local") {
+      return this.baseUrl.value.trim() ? "" : t("ModelSettings", "Enter a Base URL to fetch models.");
+    }
+    return hasKey ? "" : t("ModelSettings", "Enter a key to fetch models.");
+  }
+
+  // Until a new interface has a provider, its settings show what comes next
+  // but take no input.
+  showSettings() {
+    this.settings.inert = this.provider === null;
+    this.foot.hidden = this.provider === null;
+  }
+
+  // The key box starts empty; the interface's stored keys stay behind their
+  // count until the user asks to edit them.
+  resetKeys() {
+    this.apiKey.value = "";
+    this.storedKeys = "";
+    this.storedAddress = this.item?.base_url ?? this.provider?.base_url ?? "";
+    this.keysRevealed = false;
+    this.awayFromStored = false;
+    this.keysAtStored = "";
+    this.renderKeys();
+  }
+
+  renderKeys() {
+    const { t } = this.ctx;
+    const count = this.item?.credential_count ?? 0;
+    const stored = count > 0 && !this.awayFromStored;
+    this.keyStored.hidden = !stored;
+    this.keyCount.textContent = t("ModelSettings", "{count} API keys stored", { count });
+    this.revealButton.hidden = this.keysRevealed;
+    this.apiKey.hidden = stored && !this.keysRevealed;
+  }
+
+  keysVisible() {
+    return !this.apiKey.hidden;
+  }
+
+  firstKey() {
+    return this.keysVisible() ? firstApiKey(this.apiKey.value) : "";
+  }
+
+  // Revealed stored keys are what the interface already has; only keys the
+  // user typed or removed count as a change.
+  snapshot() {
+    const fields = {};
+    // A number field holding text it cannot read reports it as blank, so it
+    // is told apart from a field that is really empty.
+    for (const [key, input] of Object.entries(this.parameterInputs)) {
+      fields[key] = input.validity.badInput ? "<unreadable>" : input.value;
+    }
+    return JSON.stringify({
+      provider: this.provider?.key ?? null,
+      name: this.name.value,
+      baseUrl: this.baseUrl.value,
+      model: this.picker.current(),
+      keys: !this.keysVisible() || this.apiKey.value === this.storedKeys ? null : this.apiKey.value,
+      fields,
+    });
+  }
+
+  isDirty() {
+    return this.snapshot() !== this.baseline;
+  }
+
+  updateDirty() {
+    const { t } = this.ctx;
+    const dirty = this.isDirty();
+    this.cancelButton.hidden = !dirty;
+    this.testButton.disabled = this.item === null || dirty;
+    this.testButton.title = this.testButton.disabled
+      ? t("ModelSettings", "Save changes before testing.")
+      : "";
+    if (dirty) this.setStatus("", false);
+  }
+
+  setStatus(text, failed) {
+    this.status.textContent = text;
+    this.status.classList.toggle("severity-error", failed);
+  }
+
+  setModelStatus(text, failed) {
+    this.modelStatus.textContent = text;
+    this.modelStatus.classList.toggle("severity-error", failed);
+  }
+
+  // Stored keys belong to the address they were saved for: while the form
+  // points at another address they leave the box, and a key typed there is
+  // for that address only.
+  followAddress() {
+    const { t } = this.ctx;
+    const localPrompt = this.provider?.key === "local" ? this.connectionPrompt(false) : null;
+    if (localPrompt !== null) this.setModelStatus(localPrompt, false);
+    if (!this.item?.credential_count) return;
+    const address = this.baseUrl.value.trim() || this.provider.base_url;
+    const away = !sameAddress(this.storedAddress, address);
+    if (away === this.awayFromStored) return;
+    this.awayFromStored = away;
+    if (away) {
+      this.keysAtStored = this.apiKey.value;
+      this.apiKey.value = "";
+      if (localPrompt === null) {
+        this.setModelStatus(
+          t("ModelSettings", "Stored keys stay with their own address. Enter a key for this one."),
+          false,
+        );
+      }
+    } else {
+      const typed = this.apiKey.value.trim() !== "";
+      this.apiKey.value = this.keysAtStored;
+      if (typed || localPrompt === null) {
+        this.setModelStatus(
+          localPrompt || (typed ? t("ModelSettings", "The key typed for the other address was removed.") : ""),
+          false,
+        );
+      }
+    }
+    this.renderKeys();
+    this.updateDirty();
+  }
+
+  async revealKeys() {
+    const token = this.loadToken;
+    try {
+      const keys = await storedApiKeysText(this.ctx.bridge, this.item);
+      if (token !== this.loadToken) return;
+      this.storedKeys = keys;
+      this.keysRevealed = true;
+      // The keys belong to the stored address, which the form may have left
+      // while they were read.
+      if (this.awayFromStored) {
+        this.keysAtStored = keys;
+        this.renderKeys();
+        return;
+      }
+      this.apiKey.value = keys;
+      this.renderKeys();
+      this.updateDirty();
+      this.apiKey.focus();
+      this.loadModels().catch(() => {});
+    } catch (error) {
+      if (token === this.loadToken) this.setModelStatus(error.message, true);
+    }
+  }
+
+  // Keys are stored per provider and address, so every interface at this
+  // address loses them together.
+  async clearKeys() {
+    const { t } = this.ctx;
+    const confirmed = await confirmDialog(this.ctx, {
+      message: t(
+        "ModelSettings",
+        "Clear the API keys stored for {address}? Every interface at this address loses them.",
+        { address: this.storedAddress || this.provider.label },
+      ),
+      confirmText: t("ModelSettings", "Clear keys"),
+    });
+    if (!confirmed) return;
+    // A key lookup started before the clear no longer belongs to this form.
+    this.loadToken += 1;
+    this.picker.fetchButton.disabled = false;
+    const token = this.loadToken;
+    try {
+      const result = await this.ctx.bridge.clear_provider_interface_keys(this.item.id);
+      if (token !== this.loadToken) return;
+      this.item = result.interface;
+      this.storedKeys = "";
+      if (this.keysRevealed) this.apiKey.value = "";
+      this.keysRevealed = false;
+      this.renderKeys();
+      this.apiKey.focus();
+      this.updateDirty();
+      await this.actions.changed();
+    } catch (error) {
+      if (token === this.loadToken) this.setModelStatus(error.message, true);
+    }
+  }
+
+  // A reply that arrives after another interface was opened, or after another
+  // key or address was typed, is not this form's any more.
+  stale(token, expectedKey, address) {
+    return token !== this.loadToken
+      || !sameAddress(address, this.baseUrl.value)
+      || (expectedKey && expectedKey !== this.firstKey());
+  }
+
+  async loadModels(expectedKey = null) {
+    if (this.provider === null) return;
+    // A typed key goes only to the address on screen while it is still typed.
+    if (expectedKey && expectedKey !== this.firstKey()) return;
+    const token = this.loadToken;
+    const address = this.baseUrl.value.trim();
+    this.picker.fetchButton.disabled = true;
+    try {
+      // Whatever is on screen, never what was last saved: a key typed into the
+      // form is used before it is stored, and a blank key falls back to the
+      // one already held for the interface being edited.
+      const result = await this.ctx.bridge.discover_provider_models(
+        this.provider.key,
+        address || null,
+        expectedKey || this.firstKey() || null,
+        "",
+        this.item?.id ?? null,
+      );
+      if (this.stale(token, expectedKey, address)) return;
+      this.picker.offer(result.models);
+      this.setModelStatus(
+        this.ctx.t("ModelSettings", "{count} models available.", { count: result.models.length }),
+        false,
+      );
+    } catch (error) {
+      if (this.stale(token, expectedKey, address)) return;
+      this.setModelStatus(error.message, true);
+      throw error;
+    } finally {
+      if (token === this.loadToken) this.picker.fetchButton.disabled = false;
+    }
+  }
+
+  async test() {
+    const { t } = this.ctx;
+    const token = this.loadToken;
+    this.testButton.disabled = true;
+    this.setModelStatus(t("ModelSettings", "Testing..."), false);
+    try {
+      const result = await this.ctx.bridge.test_provider_interface(this.item.id);
+      if (token !== this.loadToken) return;
+      this.setModelStatus(
+        t("ModelSettings", "Connection ready; {count} models found.", { count: result.models }),
+        false,
+      );
+    } catch (error) {
+      if (token === this.loadToken) this.setModelStatus(error.message, true);
+    } finally {
+      if (token === this.loadToken) this.updateDirty();
+    }
   }
 
   async save() {
-    if (!this.target) return;
-    this.error.hidden = true;
+    const { t } = this.ctx;
+    if (this.provider === null) return;
+    const model = this.picker.current();
+    if (!this.name.value.trim()) {
+      this.setStatus(t("ModelSettings", "Enter an interface name."), true);
+      this.name.focus();
+      return;
+    }
+    if (!model) {
+      this.setStatus(t("ModelSettings", "Choose or type a model name."), true);
+      return;
+    }
+    // A number field holding text it cannot read reports it as blank, which
+    // would otherwise be saved as 0 or as the provider's default.
+    const unreadable = Object.values(this.parameterInputs).find((input) => input.validity.badInput);
+    if (unreadable) {
+      this.setStatus(t("ModelSettings", "Enter a number."), true);
+      unreadable.focus();
+      return;
+    }
+    const fields = {};
+    for (const [key, input] of Object.entries(this.parameterInputs)) fields[key] = input.value;
+    const problem = parameterProblem(fields);
+    if (problem) {
+      const message = !problem.whole
+        ? "Enter a number from {min} to {max}."
+        : problem.max === null
+          ? "Enter a whole number of {min} or more."
+          : "Enter a whole number from {min} to {max}.";
+      this.setStatus(t("ModelSettings", message, { min: problem.min, max: problem.max }), true);
+      this.parameterInputs[problem.key].focus();
+      return;
+    }
+    const typed = this.keysVisible() && this.apiKey.value !== this.storedKeys;
+    // A revealed list is every key stored for its address, so the keys taken
+    // out of it are no longer stored.
+    const replaceKeys = typed && this.keysRevealed && !this.awayFromStored;
+    const keys = replaceKeys || (typed && this.apiKey.value.trim()) ? this.apiKey.value : null;
+    // A new interface has no id yet, so its form is gone once any other form
+    // loads; a stored interface stays on show while its form holds it.
+    let shownId = this.item?.id ?? null;
+    const token = this.loadToken;
+    const stillShown = () =>
+      shownId === null ? token === this.loadToken : (this.item?.id ?? null) === shownId;
+    // Nothing in the form changes while it is being saved, Cancel and Delete
+    // included.
+    const locked = [this.saveButton, this.cancelButton, this.deleteButton];
+    for (const control of locked) control.disabled = true;
+    this.saveButton.setAttribute("aria-busy", "true");
+    this.body.inert = true;
+    this.setStatus("", false);
     try {
-      await this.ctx.bridge.update_provider_interface_parameters(
-        this.target.id,
-        Number(this.rpm.value) || 0,
-        Number(this.tpm.value) || 0,
-        Number(this.rpd.value) || 0,
-        this.temperature.value === "" ? null : Number(this.temperature.value),
-        this.thinking.value,
-        Number(this.batchSize.value) || 0,
-        Number(this.maxRequestTokens.value) || 0,
-        Number(this.contextUnits.value) || 0,
-        Number(this.concurrency.value) || 1,
+      const result = await this.ctx.bridge.save_provider_interface(
+        {
+          id: this.item?.id ?? null,
+          name: this.name.value.trim(),
+          provider: this.provider.key,
+          model,
+          base_url: this.baseUrl.value.trim() || null,
+          api_key_env: "",
+          ...parameterValues(fields),
+        },
+        keys,
+        replaceKeys,
       );
-      hideDialog(this.element);
-      await this.saved();
+      // Another interface opened while this one saved: the list learns of the
+      // save, and the form on show stays as it is.
+      if (!stillShown()) {
+        await this.actions.changed();
+        return;
+      }
+      this.item = result.interface;
+      shownId = result.interface.id;
+      this.resetKeys();
+      this.renderHead(this.active);
+      this.renderProviderChoices();
+      this.deleteButton.hidden = false;
+      this.baseline = this.snapshot();
+      this.updateDirty();
+      await this.actions.saved(result.interface.id);
+      this.setStatus(t("ModelSettings", "Saved"), false);
     } catch (error) {
-      showFailure(this.error, error);
+      if (stillShown()) this.setStatus(error.message, true);
+      else this.ctx.showError(error);
+    } finally {
+      this.body.inert = false;
+      for (const control of locked) control.disabled = false;
+      this.saveButton.removeAttribute("aria-busy");
     }
   }
 }
@@ -557,244 +1016,174 @@ class ModelSettingsScreen {
     const { t } = ctx;
     this.ctx = ctx;
     this.catalog = { providers: [], interfaces: [], active_interface_id: null };
-    this.openProviderKey = null;
-    // Saving rebuilds the provider panel, and the button that opened a dialog
-    // goes with it; the same action is found again in the new panel.
-    this.openerSelector = ".add-interface-button";
-    this.activeSummary = el("section", { class: "active-interface-summary" });
-    this.providerSelector = el("div", { class: "provider-selector", role: "list" });
-    this.providerPanel = el("section", { class: "provider-interface-panel", hidden: true });
-    const close = (dialog) => {
-      hideDialog(dialog);
-      this.restoreOpener();
-    };
-    const saved = async ({ keepOpen = false } = {}) => {
-      await this.refresh();
-      if (!keepOpen) this.restoreOpener();
-    };
-    this.connection = new ConnectionDialog(ctx, { close, saved });
-    this.limits = new LimitsDialog(ctx, { close, saved });
-    // The active interface is the banner; the providers are a rail beside the
-    // interfaces they hold, so choosing one never scrolls the other away.
+    this.refreshes = 0;
+    this.shownRefresh = 0;
+    this.selectionGeneration = 0;
+    this.selectedId = null;
+    this.list = el("div", { class: "interface-list" });
+    this.addButton = el("button", {
+      class: "btn btn-sm interface-add",
+      type: "button",
+      text: t("ModelSettings", "Add interface"),
+      onClick: () => this.select(NEW_INTERFACE),
+    });
+    this.editor = new InterfaceEditor(ctx, {
+      use: (item) => this.use(item),
+      remove: (item) => this.remove(item),
+      saved: (id) => {
+        this.selectedId = id;
+        return this.refresh({ reload: true });
+      },
+      changed: () => this.refresh(),
+    });
     this.element = el("div", { class: "model-screen" }, [
-      this.activeSummary,
       el("div", { class: "model-body" }, [
-        el("nav", { class: "model-rail", "aria-label": t("ModelSettings", "Providers") }, [
-          el("div", { class: "model-rail-head", text: t("ModelSettings", "Providers") }),
-          this.providerSelector,
+        el("nav", { class: "model-rail", "aria-label": t("ModelSettings", "Interfaces") }, [
+          el("div", { class: "model-rail-head" }, [
+            el("span", { class: "model-rail-title", text: t("ModelSettings", "Interfaces") }),
+            this.addButton,
+          ]),
+          this.list,
         ]),
-        el("div", { class: "model-main" }, [this.providerPanel]),
+        el("div", { class: "model-main" }, [this.editor.element]),
       ]),
-      this.connection.element,
-      this.limits.element,
     ]);
   }
 
-  rememberOpener() {
-    const action = document.activeElement?.dataset?.action;
-    this.openerSelector = action ? `[data-action="${action}"]` : ".add-interface-button";
-  }
-
-  restoreOpener() {
-    this.providerPanel.querySelector(this.openerSelector)?.focus();
-  }
-
-  async openConnection(provider, item) {
-    const withKeys = this.connection.open(provider, item);
-    this.rememberOpener();
-    showDialog(this.connection.element, this.connection.name);
-    if (withKeys) await this.connection.fillStoredKeys(withKeys);
-  }
-
-  openLimits(item) {
-    this.limits.open(item);
-    this.rememberOpener();
-    showDialog(this.limits.element, this.limits.rpm);
-  }
-
-  providerFor(key) {
-    return this.catalog.providers.find((provider) => provider.key === key);
+  ordered() {
+    return orderedInterfaces(this.catalog.providers, this.catalog.interfaces);
   }
 
   interfaceFor(id) {
-    return this.catalog.interfaces.find((item) => item.id === id);
+    return this.catalog.interfaces.find((item) => item.id === id) ?? null;
   }
 
-  interfacesFor(providerKey) {
-    return this.catalog.interfaces.filter((item) => item.provider === providerKey);
+  isActive(item) {
+    return item !== null && item.id === this.catalog.active_interface_id;
   }
 
-  activeInterface() {
-    return this.interfaceFor(this.catalog.active_interface_id);
-  }
-
-  async refresh() {
-    this.catalog = await this.ctx.bridge.provider_interfaces();
-    if (
-      this.openProviderKey === null ||
-      !this.catalog.providers.some((provider) => provider.key === this.openProviderKey)
-    ) {
-      this.openProviderKey =
-        this.activeInterface()?.provider ?? this.catalog.providers[0]?.key ?? null;
+  async refresh({ reload = false } = {}) {
+    const asked = ++this.refreshes;
+    const selectionGeneration = this.selectionGeneration;
+    const catalog = await this.ctx.bridge.provider_interfaces();
+    // A list read before the one on show is older than it.
+    if (asked < this.shownRefresh) return;
+    this.shownRefresh = asked;
+    // Brand names read the same in every language; only descriptive provider
+    // names have a translation.
+    catalog.providers = catalog.providers.map((provider) => ({
+      ...provider,
+      label: this.ctx.t("ModelSettings", provider.label),
+    }));
+    this.catalog = catalog;
+    const kept = this.selectedId === NEW_INTERFACE || this.interfaceFor(this.selectedId) !== null;
+    if (!kept) {
+      this.selectedId =
+        this.interfaceFor(this.catalog.active_interface_id)?.id ??
+        this.ordered()[0]?.id ??
+        NEW_INTERFACE;
     }
-    this.renderActiveSummary();
-    this.renderProviderSelector();
-    this.renderProviderPanel();
+    this.renderList();
+    // Typed changes outlive a refresh from elsewhere; they go only when the
+    // interface they belong to is gone or the user saved or discarded them.
+    // A selection made while the reload was pending may have a new draft.
+    const forced = reload && this.selectionGeneration === selectionGeneration;
+    if (forced || !kept || !this.editor.isDirty()) this.loadEditor();
+    else this.editor.setActive(this.isActive(this.interfaceFor(this.selectedId)));
   }
 
-  renderActiveSummary() {
+  loadEditor() {
+    const item = this.selectedId === NEW_INTERFACE ? null : this.interfaceFor(this.selectedId);
+    const provider = item ? presetFor(this.catalog.providers, item.provider) : null;
+    this.editor.load(this.catalog.providers, provider, item, this.isActive(item));
+  }
+
+  renderList() {
     const { t } = this.ctx;
-    const active = this.activeInterface();
-    const label = el("span", { class: "active-interface-label", text: t("ModelSettings", "Active interface") });
-    if (!active) {
-      setChildren(this.activeSummary, el("div", {}, [
-        label,
-        el("strong", { text: t("ModelSettings", "No interface selected") }),
-      ]));
-      return;
-    }
-    const providerLabel = this.providerFor(active.provider)?.label ?? active.provider;
-    setChildren(this.activeSummary, [
-      el("div", { class: "active-interface-identity" }, [
-        providerMark(active.provider, providerLabel, "active-interface-mark"),
-        el("div", {}, [
-          label,
-          el("strong", { text: active.name }),
-          el("span", { class: "muted", text: `${providerLabel} / ${active.model}` }),
-        ]),
-      ]),
-      el("div", { class: "quota-strip" }, [
-        quotaPill("RPM", active.rpm, t("ModelSettings", "unlimited")),
-        quotaPill("TPM", active.tpm, t("ModelSettings", "unlimited")),
-        quotaPill("RPD", active.rpd, t("ModelSettings", "unlimited")),
-      ]),
-    ]);
-  }
-
-  renderProviderSelector() {
-    setChildren(this.providerSelector, this.catalog.providers.map((provider) => this.providerButton(provider)));
-  }
-
-  providerButton(provider) {
-    const configured = this.interfacesFor(provider.key);
-    const hasActive = configured.some((item) => item.id === this.catalog.active_interface_id);
-    return el("button", {
-      class: [
-        "provider-trigger",
-        this.openProviderKey === provider.key ? "is-open" : "",
-        hasActive ? "has-active" : "",
-      ].filter(Boolean).join(" "),
-      type: "button",
-      role: "listitem",
-      onClick: () => {
-        this.openProviderKey = this.openProviderKey === provider.key ? null : provider.key;
-        this.renderProviderSelector();
-        this.renderProviderPanel();
-      },
-    }, [
-      providerMark(provider.key, provider.label, "provider-monogram"),
-      el("span", { class: "provider-trigger-label", text: provider.label }),
-      el("span", { class: "provider-interface-count", text: String(configured.length) }),
-      el("span", { class: "provider-chevron", text: "v" }),
-    ]);
-  }
-
-  renderProviderPanel() {
-    const { t } = this.ctx;
-    clear(this.providerPanel);
-    this.providerPanel.hidden = this.openProviderKey === null;
-    if (this.openProviderKey === null) return;
-    const provider = this.providerFor(this.openProviderKey);
-    const configured = this.interfacesFor(this.openProviderKey);
-    const selected =
-      configured.find((item) => item.id === this.catalog.active_interface_id) ??
-      configured[0] ??
-      null;
-    const select = this.interfaceSelect(configured, selected);
-    const testResult = el("span", { class: "interface-test-result muted" });
-    const chosen = () => this.interfaceFor(select.value) ?? selected;
-    this.providerPanel.append(
-      el("div", { class: "provider-panel-header" }, [
-        el("h2", { text: provider.label }),
-        el("button", {
-          class: "btn btn-primary add-interface-button",
-          type: "button",
-          text: t("ModelSettings", "Add interface"),
-          onClick: () => this.openConnection(provider, null),
-        }),
-      ]),
-      el("div", { class: "interface-picker-row" }, [select, testResult]),
-      el("div", { class: "interface-action-menu" }, this.interfaceActions(provider, chosen, selected, testResult)),
+    const focusedId = this.list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+    const rows = this.ordered().map((item) => this.row(item));
+    setChildren(
+      this.list,
+      rows.length
+        ? rows
+        : el("p", { class: "interface-list-empty", text: t("ModelSettings", "No configured interfaces") }),
     );
+    rows.find((row) => row.dataset.id === focusedId)?.focus();
+    this.addButton.setAttribute("aria-pressed", String(this.selectedId === NEW_INTERFACE));
   }
 
-  interfaceSelect(configured, selected) {
+  row(item) {
     const { t } = this.ctx;
-    return el("select", {
-      class: "interface-select",
-      "aria-label": t("ModelSettings", "Interface name"),
-      disabled: configured.length === 0,
-    }, configured.length
-      ? configured.map((item) =>
-          el("option", {
-            value: item.id,
-            text: `${item.name} / ${item.model}`,
-            selected: item.id === selected?.id,
-          }),
-        )
-      : [el("option", { text: t("ModelSettings", "No configured interfaces") })]);
+    const provider = presetFor(this.catalog.providers, item.provider);
+    return el("button", {
+      class: "interface-row",
+      type: "button",
+      "data-id": item.id,
+      "aria-current": item.id === this.selectedId ? "true" : null,
+      onClick: () => this.select(item.id),
+    }, [
+      providerMark(item.provider, provider.label, "provider-monogram"),
+      el("span", { class: "interface-row-text" }, [
+        el("span", { class: "interface-row-name", text: item.name }),
+        el("span", { class: "interface-row-model", text: item.model }),
+      ]),
+      this.isActive(item)
+        ? el("span", { class: "interface-in-use", text: t("ModelSettings", "In use") })
+        : null,
+    ]);
   }
 
-  interfaceActions(provider, chosen, selected, testResult) {
-    const { t } = this.ctx;
-    const actions = [
-      [t("ModelSettings", "Use interface"), "use-interface", (item) => this.useInterface(item, testResult)],
-      [t("ModelSettings", "Test interface"), "test-interface", (item) => this.testInterface(item, testResult)],
-      [t("ModelSettings", "Edit interface"), "edit-interface", (item) => this.openConnection(provider, item)],
-      [t("ModelSettings", "Adjust parameters"), "adjust-parameters", (item) => this.openLimits(item)],
-      [t("ModelSettings", "Delete interface"), "delete-interface", (item) => this.deleteInterface(item, testResult)],
-    ];
-    return actions.map(([label, action, run]) => {
-      const button = actionButton(label, action, action === "delete-interface");
-      button.disabled = selected === null;
-      button.addEventListener("click", () => {
-        const item = chosen();
-        if (item) run(item);
-      });
-      return button;
-    });
+  async confirmDiscard(message = this.ctx.t("ModelSettings", "Discard unsaved changes?")) {
+    if (!this.editor.isDirty()) return true;
+    return Boolean(await confirmDialog(this.ctx, {
+      message,
+      confirmText: this.ctx.t("ModelSettings", "Discard"),
+    }));
   }
 
-  useInterface(item, testResult) {
-    return runAction(async () => {
+  async select(id) {
+    if (id === this.selectedId) return;
+    if (!(await this.confirmDiscard())) return;
+    this.selectionGeneration += 1;
+    this.selectedId = id;
+    this.renderList();
+    this.loadEditor();
+  }
+
+  // The Use button hides once its interface is in use, so the focus it held
+  // moves to the interface's row.
+  async use(item) {
+    const hadFocus = document.activeElement === this.editor.useButton;
+    try {
       await this.ctx.bridge.activate_provider_interface(item.id);
       await this.refresh();
-    }, testResult);
+      if (hadFocus) this.focusCurrent();
+    } catch (error) {
+      this.editor.setStatus(error.message, true);
+    }
   }
 
-  testInterface(item, testResult) {
-    const { t } = this.ctx;
-    testResult.textContent = t("ModelSettings", "Testing...");
-    return runAction(async () => {
-      const result = await this.ctx.bridge.test_provider_interface(item.id);
-      testResult.textContent = t(
-        "ModelSettings",
-        "Connection ready; {count} models found.",
-        { count: result.models },
-      );
-    }, testResult);
+  focusCurrent() {
+    (this.list.querySelector('[aria-current="true"]') ?? this.addButton).focus();
   }
 
-  async deleteInterface(item, testResult) {
+  async remove(item) {
     const { t } = this.ctx;
     const confirmed = await confirmDialog(this.ctx, {
       message: t("ModelSettings", "Delete interface {name}?", { name: item.name }),
       confirmText: t("ModelSettings", "Delete"),
     });
     if (!confirmed) return;
-    await runAction(async () => {
-      await this.ctx.bridge.delete_provider_interface(item.id);
-      await this.refresh();
-    }, testResult);
+    try {
+      const result = await this.ctx.bridge.delete_provider_interface(item.id);
+      // The user may have opened another interface while the deletion ran;
+      // its form and focus stay as they are.
+      const wasShown = this.selectedId === item.id;
+      if (wasShown) this.selectedId = result.active_interface_id;
+      await this.refresh({ reload: wasShown });
+      if (wasShown) this.focusCurrent();
+    } catch (error) {
+      this.editor.setStatus(error.message, true);
+    }
   }
 }

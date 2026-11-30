@@ -115,10 +115,6 @@ class OcrSettingsForm {
       el("div", { class: "page-header" }, [
         el("div", { class: "heading" }, [
           el("h1", { class: "page-title", text: t("OcrSettings", "OCR settings") }),
-          el("p", {
-            class: "page-description",
-            text: t("OcrSettings", "PP-OCRv6 detects text, then recognizes accepted regions."),
-          }),
         ]),
       ]),
       el("section", { class: "ocr-settings-summary" }, [

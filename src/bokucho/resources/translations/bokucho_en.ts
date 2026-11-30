@@ -11,7 +11,6 @@
     <name>Launcher</name>
     <message><source>Create project</source><translation>Create project</translation></message>
     <message><source>Projects</source><translation>Projects</translation></message>
-    <message><source>Create or resume a translation workspace.</source><translation>Create or resume a translation workspace.</translation></message>
     <message><source>Open folder</source><translation>Open folder</translation></message>
     <message><source>Project folder path</source><translation>Project folder path</translation></message>
     <message><source>Browse</source><translation>Browse</translation></message>
@@ -33,14 +32,12 @@
     <message><source>Target language</source><translation>Target language</translation></message>
     <message><source>Engine</source><translation>Engine</translation></message>
     <message><source>Browse</source><translation>Browse</translation></message>
-    <message><source>Select the project destination folder</source><translation>Select the project destination folder</translation></message>
     <message><source>Create project</source><translation>Create project</translation></message>
     <message><source>Destination, name, languages, and engine are required.</source><translation>Destination, name, languages, and engine are required.</translation></message>
     <message><source>Cancel</source><translation>Cancel</translation></message>
     <message><source>Game path</source><translation>Game path</translation></message>
     <message><source>Detected {engine} ({confidence})</source><translation>Detected {engine} ({confidence})</translation></message>
     <message><source>No supported engine found there — set the engine manually.</source><translation>No supported engine found there — set the engine manually.</translation></message>
-    <message><source>Select the game executable</source><translation>Select the game executable</translation></message>
   </context>
   <context>
     <name>MainWindow</name>
@@ -58,7 +55,6 @@
   <context>
     <name>Prompts</name>
     <message><source>Prompts</source><translation>Prompts</translation></message>
-    <message><source>The instruction sent with every batch. Built-in wordings are read-only.</source><translation>The instruction sent with every batch. Built-in wordings are read-only.</translation></message>
     <message><source>Library</source><translation>Library</translation></message>
     <message><source>New prompt</source><translation>New prompt</translation></message>
     <message><source>Edit prompt</source><translation>Edit prompt</translation></message>
@@ -95,7 +91,6 @@
   <context>
     <name>OcrSettings</name>
     <message><source>OCR settings</source><translation>OCR settings</translation></message>
-    <message><source>PP-OCRv6 detects text, then recognizes accepted regions.</source><translation>PP-OCRv6 detects text, then recognizes accepted regions.</translation></message>
     <message><source>Loading OCR settings...</source><translation>Loading OCR settings...</translation></message>
     <message><source>Fixed PP-OCRv6 pipeline</source><translation>Fixed PP-OCRv6 pipeline</translation></message>
     <message><source>Model</source><translation>Model</translation></message>
@@ -152,7 +147,7 @@
     <message><source>Release ready</source><translation>Release ready</translation></message>
     <message><source>Release ready with {count} finding(s) to look at</source><translation>Release ready with {count} finding(s) to look at</translation></message>
     <message><source>Release blocked by {count} matched value(s)</source><translation>Release blocked by {count} matched value(s)</translation></message>
-    <message><source>No text has been extracted yet. Configure the game path to begin.</source><translation>No text has been extracted yet. Configure the game path to begin.</translation></message>
+    <message><source>No text has been extracted yet.</source><translation>No text has been extracted yet.</translation></message>
     <message><source>QA not run</source><translation>QA not run</translation></message>
     <message><source>{count} unit(s) are untranslated and ship as original text.</source><translation>{count} unit(s) are untranslated and ship as original text.</translation></message>
     <message><source>{source} -&gt; {target} / {engine}</source><translation>{source} -&gt; {target} / {engine}</translation></message>
@@ -166,7 +161,6 @@
     <message><source>Requests</source><translation>Requests</translation></message>
     <message><source>Translation dashboard</source><translation>Translation dashboard</translation></message>
     <message><source>Current run</source><translation>Current run</translation></message>
-    <message><source>Live performance and provider usage for the current translation run.</source><translation>Live performance and provider usage for the current translation run.</translation></message>
     <message><source>Open translation queue</source><translation>Open translation queue</translation></message>
     <message><source>Running</source><translation>Running</translation></message>
     <message><source>Completed</source><translation>Completed</translation></message>
@@ -199,8 +193,6 @@
     <message><source>Cached input</source><translation>Cached input</translation></message>
     <message><source>Parallel lanes</source><translation>Parallel lanes</translation></message>
     <message><source>Current file: {file}</source><translation>Current file: {file}</translation></message>
-    <message><source>Once a run starts, progress, elapsed time and ETA, token usage, throughput and failed units update here live.</source><translation>Once a run starts, progress, elapsed time and ETA, token usage, throughput and failed units update here live.</translation></message>
-    <message><source>Start translates the lines that are still untranslated. Reviewed lines are never changed.</source><translation>Start translates the lines that are still untranslated. Reviewed lines are never changed.</translation></message>
     <message><source>Choose translation interface</source><translation>Choose translation interface</translation></message>
   </context>
   <context>
@@ -334,7 +326,7 @@
     <message><source>Next</source><translation>Next</translation></message>
     <message><source>History</source><translation>History</translation></message>
     <message><source>Memory</source><translation>Memory</translation></message>
-    <message><source>{count} BBox regions. Translate processes image units too; keep one target line per BBox in this order.</source><translation>{count} BBox regions. Translate processes image units too; keep one target line per BBox in this order.</translation></message>
+    <message><source>{count} BBox regions. One target line per BBox, in this order.</source><translation>{count} BBox regions. One target line per BBox, in this order.</translation></message>
     <message><source>Edit picture and BBoxes</source><translation>Edit picture and BBoxes</translation></message>
       <message>
         <source>Unit ID</source>
@@ -412,10 +404,8 @@
     <message><source>Project settings</source><translation>Project settings</translation></message>
     <message><source>Project details</source><translation>Project details</translation></message>
     <message><source>Game path</source><translation>Game path</translation></message>
-    <message><source>Select the game executable</source><translation>Select the game executable</translation></message>
     <message><source>Ren'Py SDK</source><translation>Ren'Py SDK</translation></message>
     <message><source>Empty uses the application's Ren'Py SDK</source><translation>Empty uses the application's Ren'Py SDK</translation></message>
-    <message><source>Select the Ren'Py SDK folder</source><translation>Select the Ren'Py SDK folder</translation></message>
     <message><source>Appearance</source><translation>Appearance</translation></message>
     <message><source>Theme</source><translation>Theme</translation></message>
     <message><source>Dark</source><translation>Dark</translation></message>
@@ -433,24 +423,18 @@
   <context>
     <name>ModelSettings</name>
     <message><source>Preceding lines as context</source><translation>Preceding lines as context</translation></message>
-    <message><source>Sent read-only so a task starting mid-scene has continuity.</source><translation>Sent read-only so a task starting mid-scene has continuity.</translation></message>
     <message><source>Concurrent requests per key</source><translation>Concurrent requests per key</translation></message>
     <message><source>Multiplied by the number of keys; RPM and TPM still apply.</source><translation>Multiplied by the number of keys; RPM and TPM still apply.</translation></message>
     <message><source>Tokens per request</source><translation>Tokens per request</translation></message>
     <message><source>A sentence stays whole; 0 sets no budget.</source><translation>A sentence stays whole; 0 sets no budget.</translation></message>
     <message><source>0 leaves the token budget in charge.</source><translation>0 leaves the token budget in charge.</translation></message>
-    <message><source>Token counts come from tiktoken, an estimate for providers with their own tokenizer.</source><translation>Token counts come from tiktoken, an estimate for providers with their own tokenizer.</translation></message>
+    <message><source>Token counts are estimates for providers with their own tokenizer.</source><translation>Token counts are estimates for providers with their own tokenizer.</translation></message>
     <message><source>Base URL</source><translation>Base URL</translation></message>
     <message><source>Model</source><translation>Model</translation></message>
-    <message><source>Active interface</source><translation>Active interface</translation></message>
-    <message><source>No interface selected</source><translation>No interface selected</translation></message>
-    <message><source>unlimited</source><translation>unlimited</translation></message>
     <message><source>Providers</source><translation>Providers</translation></message>
     <message><source>No configured interfaces</source><translation>No configured interfaces</translation></message>
     <message><source>Use interface</source><translation>Use interface</translation></message>
     <message><source>Test interface</source><translation>Test interface</translation></message>
-    <message><source>Edit interface</source><translation>Edit interface</translation></message>
-    <message><source>Adjust parameters</source><translation>Adjust parameters</translation></message>
     <message><source>Delete interface</source><translation>Delete interface</translation></message>
     <message><source>Add interface</source><translation>Add interface</translation></message>
     <message><source>Testing...</source><translation>Testing...</translation></message>
@@ -459,13 +443,14 @@
     <message><source>Interface name</source><translation>Interface name</translation></message>
     <message><source>API keys</source><translation>API keys</translation></message>
     <message><source>One key per line, or separated by commas</source><translation>One key per line, or separated by commas</translation></message>
-    <message><source>Adds a key. Several are used in parallel, each with its own quota.</source><translation>Adds a key. Several are used in parallel, each with its own quota.</translation></message>
+    <message><source>Several keys run in parallel, each with its own quota.</source><translation>Several keys run in parallel, each with its own quota.</translation></message>
     <message><source>Clear keys</source><translation>Clear keys</translation></message>
     <message><source>Model name</source><translation>Model name</translation></message>
     <message><source>Type a model name</source><translation>Type a model name</translation></message>
     <message><source>Model identifier</source><translation>Model identifier</translation></message>
     <message><source>Fetch models</source><translation>Fetch models</translation></message>
     <message><source>{count} API keys stored</source><translation>{count} API keys stored</translation></message>
+    <message><source>Enter a Base URL to fetch models.</source><translation>Enter a Base URL to fetch models.</translation></message>
     <message><source>Enter a key to fetch models.</source><translation>Enter a key to fetch models.</translation></message>
     <message><source>Stored keys stay with their own address. Enter a key for this one.</source><translation>Stored keys stay with their own address. Enter a key for this one.</translation></message>
     <message><source>{count} models available.</source><translation>{count} models available.</translation></message>
@@ -476,13 +461,42 @@
     <message><source>Temperature</source><translation>Temperature</translation></message>
     <message><source>Thinking level</source><translation>Thinking level</translation></message>
     <message><source>0 means unlimited.</source><translation>0 means unlimited.</translation></message>
-    <message><source>Adjust parameters for {name}</source><translation>Adjust parameters for {name}</translation></message>
     <message><source>Delete</source><translation>Delete</translation></message>
+    <message><source>Interfaces</source><translation>Interfaces</translation></message>
+    <message><source>Connection</source><translation>Connection</translation></message>
+    <message><source>Rate limits</source><translation>Rate limits</translation></message>
+    <message><source>Batching</source><translation>Batching</translation></message>
+    <message><source>Generation</source><translation>Generation</translation></message>
+    <message><source>Edit keys</source><translation>Edit keys</translation></message>
+    <message><source>In use</source><translation>In use</translation></message>
+    <message><source>Discard unsaved changes?</source><translation>Discard unsaved changes?</translation></message>
+    <message><source>Discard</source><translation>Discard</translation></message>
+    <message><source>Saved</source><translation>Saved</translation></message>
+    <message><source>Provider default</source><translation>Provider default</translation></message>
+    <message><source>Save changes before testing.</source><translation>Save changes before testing.</translation></message>
+    <message><source>Enter an interface name.</source><translation>Enter an interface name.</translation></message>
+    <message><source>Choose or type a model name.</source><translation>Choose or type a model name.</translation></message>
+    <message><source>Clear the API keys stored for {address}? Every interface at this address loses them.</source><translation>Clear the API keys stored for {address}? Every interface at this address loses them.</translation></message>
+    <message><source>Enter a number.</source><translation>Enter a number.</translation></message>
+    <message><source>Off</source><translation>Off</translation></message>
+    <message><source>Low</source><translation>Low</translation></message>
+    <message><source>Medium</source><translation>Medium</translation></message>
+    <message><source>High</source><translation>High</translation></message>
+    <message><source>Extra high</source><translation>Extra high</translation></message>
+    <message><source>Max</source><translation>Max</translation></message>
+    <message><source>OpenAI-compatible API</source><translation>OpenAI-compatible API</translation></message>
+    <message><source>Local</source><translation>Local</translation></message>
+    <message><source>Enter a whole number of {min} or more.</source><translation>Enter a whole number of {min} or more.</translation></message>
+    <message><source>Enter a whole number from {min} to {max}.</source><translation>Enter a whole number from {min} to {max}.</translation></message>
+    <message><source>Enter a number from {min} to {max}.</source><translation>Enter a number from {min} to {max}.</translation></message>
+    <message><source>The key typed for the other address was removed.</source><translation>The key typed for the other address was removed.</translation></message>
+    <message><source>Custom address</source><translation>Custom address</translation></message>
+    <message><source>The Model screen has unsaved changes. Discard them?</source><translation>The Model screen has unsaved changes. Discard them?</translation></message>
   </context>
   <context>
     <name>Glossary</name>
     <message><source>Read the script for names</source><translation>Read the script for names</translation></message>
-    <message><source>Settles one rendering per proper noun before translating. Terms already in the table keep their rendering.</source><translation>Settles one rendering per proper noun before translating. Terms already in the table keep their rendering.</translation></message>
+    <message><source>Terms already in the table keep their rendering.</source><translation>Terms already in the table keep their rendering.</translation></message>
     <message><source>Glossary</source><translation>Glossary</translation></message>
     <message><source>Source</source><translation>Source</translation></message>
     <message><source>Target</source><translation>Target</translation></message>
@@ -495,17 +509,13 @@
     <message><source>Occurrences</source><translation>Occurrences</translation></message>
     <message><source>Delete the term {source}?</source><translation>Delete the term {source}?</translation></message>
     <message><source>{count} terms</source><translation>{count} terms</translation></message>
-    <message><source>Terms are underlined in the source column of the string list.</source><translation>Terms are underlined in the source column of the string list.</translation></message>
     <message><source>project</source><translation>project</translation></message>
     <message><source>global</source><translation>global</translation></message>
     <message><source>shadowed</source><translation>shadowed</translation></message>
-    <message><source>The term as it appears in the game's text.</source><translation>The term as it appears in the game's text.</translation></message>
-    <message><source>How the term is translated. Click to edit.</source><translation>How the term is translated. Click to edit.</translation></message>
-    <message><source>A note for you. The translator works from Source and Target only.</source><translation>A note for you. The translator works from Source and Target only.</translation></message>
+    <message><source>Not sent to the translator.</source><translation>Not sent to the translator.</translation></message>
     <message><source>Scope</source><translation>Scope</translation></message>
-    <message><source>Project terms belong to this project; global terms are shared by every project. A struck-out global term is overridden by a project term with the same source.</source><translation>Project terms belong to this project; global terms are shared by every project. A struck-out global term is overridden by a project term with the same source.</translation></message>
+    <message><source>A project term overrides a global term with the same source.</source><translation>A project term overrides a global term with the same source.</translation></message>
     <message><source>Count</source><translation>Count</translation></message>
-    <message><source>How many times the term appears in this project's text.</source><translation>How many times the term appears in this project's text.</translation></message>
   </context>
   <context>
     <name>GlossaryModel</name>
@@ -524,12 +534,11 @@
     <message><source>Download and scan</source><translation>Download and scan</translation></message>
     <message><source>Rendering needs a one-time {size} download before this run. Continue?</source><translation>Rendering needs a one-time {size} download before this run. Continue?</translation></message>
     <message><source>Download and render</source><translation>Download and render</translation></message>
-    <message><source>Reading text from every image — this takes a while.</source><translation>Reading text from every image — this takes a while.</translation></message>
+    <message><source>Reading text from every image.</source><translation>Reading text from every image.</translation></message>
     <message><source>Live preview</source><translation>Live preview</translation></message>
     <message><source>Open editor</source><translation>Open editor</translation></message>
     <message><source>Preview unavailable: {error}</source><translation>Preview unavailable: {error}</translation></message>
     <message><source>Preview unavailable: this image format cannot be shown.</source><translation>Preview unavailable: this image format cannot be shown.</translation></message>
-    <message><source>Select an image to preview and edit.</source><translation>Select an image to preview and edit.</translation></message>
     <message><source>{width} x {height} / {mode} / {format}&#10;{path}</source><translation>{width} x {height} / {mode} / {format}&#10;{path}</translation></message>
     <message><source>Images</source><translation>Images</translation></message>
     <message><source>Image inventory</source><translation>Image inventory</translation></message>
@@ -553,7 +562,7 @@
     <message><source>Default ({name})</source><translation>Default ({name})</translation></message>
     <message><source>Default</source><translation>Default</translation></message>
     <message><source>Loading fonts…</source><translation>Loading fonts…</translation></message>
-    <message><source>This project already holds a scan. Carry on from where it stopped, or scan every image again?</source><translation>This project already holds a scan. Carry on from where it stopped, or scan every image again?</translation></message>
+    <message><source>This project already holds a scan.</source><translation>This project already holds a scan.</translation></message>
     <message><source>Carry on</source><translation>Carry on</translation></message>
     <message><source>Scan again</source><translation>Scan again</translation></message>
     <message><source>Carrying on from where the last scan stopped.</source><translation>Carrying on from where the last scan stopped.</translation></message>
@@ -689,16 +698,13 @@
   </context>
   <context>
     <name>ReleaseScreen</name>
-    <message><source>Builds a patch that compiles the translation when players apply it to their original game.</source><translation>Builds a patch that compiles the translation when players apply it to their original game.</translation></message>
-    <message><source>Builds a patch that installs the translation when players apply it to their original game.</source><translation>Builds a patch that installs the translation when players apply it to their original game.</translation></message>
-    <message><source>Players apply this patch to their original game and restore the original with the same patch.</source><translation>Players apply this patch to their original game and restore the original with the same patch.</translation></message>
+    <message><source>The same patch restores the original game.</source><translation>The same patch restores the original game.</translation></message>
     <message><source>Release</source><translation>Release</translation></message>
     <message><source>Steps</source><translation>Steps</translation></message>
     <message><source>Step {step} of {total}</source><translation>Step {step} of {total}</translation></message>
     <message><source>Choose a font</source><translation>Choose a font</translation></message>
     <message><source>Game text font</source><translation>Game text font</translation></message>
     <message><source>Loading fonts…</source><translation>Loading fonts…</translation></message>
-    <message><source>The game's text is drawn in this font, into the game or from beside it.</source><translation>The game's text is drawn in this font, into the game or from beside it.</translation></message>
     <message><source>No translated lines to preview the font with yet.</source><translation>No translated lines to preview the font with yet.</translation></message>
     <message><source>This font cannot be previewed here.</source><translation>This font cannot be previewed here.</translation></message>
     <message><source>Font preview</source><translation>Font preview</translation></message>
@@ -720,7 +726,6 @@
     <message><source>Building...</source><translation>Building...</translation></message>
     <message><source>Build again</source><translation>Build again</translation></message>
     <message><source>No project is open.</source><translation>No project is open.</translation></message>
-    <message><source>Confirm what is about to be packaged.</source><translation>Confirm what is about to be packaged.</translation></message>
     <message><source>Engine</source><translation>Engine</translation></message>
     <message><source>Text units</source><translation>Text units</translation></message>
     <message><source>Reviewed</source><translation>Reviewed</translation></message>
@@ -736,7 +741,7 @@
     <message><source>Source files</source><translation>Source files</translation></message>
     <message><source>Proxy characters</source><translation>Proxy characters</translation></message>
     <message><source>Quality findings</source><translation>Quality findings</translation></message>
-    <message><source>Quality checks found {count} thing(s) to look at. The build goes ahead regardless; the quality check screen lists them all.</source><translation>Quality checks found {count} thing(s) to look at. The build goes ahead regardless; the quality check screen lists them all.</translation></message>
+    <message><source>Quality checks found {count} thing(s) to look at.</source><translation>Quality checks found {count} thing(s) to look at.</translation></message>
     <message><source>{count} character(s) were sharing a donor and have been remapped. Anything built from the earlier proxy map drew them wrong; rebuild the game font.</source><translation>{count} character(s) were sharing a donor and have been remapped. Anything built from the earlier proxy map drew them wrong; rebuild the game font.</translation></message>
   </context>
   <context>
@@ -746,7 +751,7 @@
   </context>
   <context>
     <name>ConflictDialog</name>
-    <message><source>The file changed outside Bokucho. Choose which draft to keep.</source><translation>The file changed outside Bokucho. Choose which draft to keep.</translation></message>
+    <message><source>The file changed outside Bokucho.</source><translation>The file changed outside Bokucho.</translation></message>
     <message><source>Use disk value</source><translation>Use disk value</translation></message>
     <message><source>Keep editor value</source><translation>Keep editor value</translation></message>
   </context>
@@ -881,7 +886,6 @@
     <message><source>Delete selection</source><translation>Delete selection</translation></message>
     <message><source>Add current color</source><translation>Add current color</translation></message>
     <message><source>Palette</source><translation>Palette</translation></message>
-    <message><source>Left-click selects the primary color; right-click selects the secondary color.</source><translation>Left-click selects the primary color; right-click selects the secondary color.</translation></message>
     <message><source>This image mode cannot be edited without loss.</source><translation>This image mode cannot be edited without loss.</translation></message>
     <message><source>The active layer is locked.</source><translation>The active layer is locked.</translation></message>
     <message><source>Layer</source><translation>Layer</translation></message>

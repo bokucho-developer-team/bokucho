@@ -194,9 +194,16 @@ class _ShowingSavedFiles:
         self._sink.publish(event)
 
 
+def _project_with_interface(state: AppState) -> Project:
+    project = state.project
+    if not project.config.translator.interfaces:
+        raise ValidationFailure("Choose a translation interface first.")
+    return project
+
+
 def _translate(state: AppState, redo: bool = False) -> Operation:
     def run(sink: ProgressSink, token: CancellationToken) -> dict:
-        project = state.project
+        project = _project_with_interface(state)
         result = translate_project(
             project,
             lanes=make_translation_lanes(project, translator_secrets(project)),
@@ -214,7 +221,7 @@ def _glossary(state: AppState) -> Operation:
     """Settle the script's proper nouns before anything is translated."""
 
     def run(sink: ProgressSink, token: CancellationToken) -> dict:
-        project = state.project
+        project = _project_with_interface(state)
         result = build_glossary(
             project,
             lanes=make_translation_lanes(project, translator_secrets(project)),

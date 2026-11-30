@@ -312,8 +312,8 @@ def test_opening_another_project_waits_for_the_running_job(api: Api, tmp_path: P
         started.set()
         release.wait(2)
 
-    api.registry["translate"] = lambda state: blocking
-    api.start_job("translate")
+    api.registry["extract"] = lambda state: blocking
+    api.start_job("extract")
     assert started.wait(timeout=2)
 
     refused = api.open_project(roots[1])

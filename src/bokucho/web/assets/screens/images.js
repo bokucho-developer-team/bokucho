@@ -416,7 +416,7 @@ class ImagePreview {
     this.request = 0;
     this.image = el("img", { id: "image-preview", hidden: true });
     this.regions = el("div", { class: "image-preview-regions" });
-    this.hint = el("p", { class: "muted", text: t("Images", "Select an image to preview and edit.") });
+    this.hint = el("p", { class: "muted", hidden: true });
     this.meta = el("p", { class: "muted" });
     this.openButton = el("button", {
       class: "btn btn-primary",
@@ -661,10 +661,7 @@ class ImagesScreen {
     const { t } = this.ctx;
     if (!this.inventory.entries.length) return "images-ocr";
     const answer = await choiceDialog({
-      message: t(
-        "Images",
-        "This project already holds a scan. Carry on from where it stopped, or scan every image again?",
-      ),
+      message: t("Images", "This project already holds a scan."),
       choices: [
         { key: "cancel", label: t("Common", "Cancel") },
         { key: "rescan", label: t("Images", "Scan again") },
@@ -683,7 +680,7 @@ class ImagesScreen {
     if (!(await this.ctx.startJob(job))) return;
     this.showStatus(
       job === "images-ocr-rescan" || !this.inventory.entries.length
-        ? t("Images", "Reading text from every image — this takes a while.")
+        ? t("Images", "Reading text from every image.")
         : t("Images", "Carrying on from where the last scan stopped."),
     );
   }
