@@ -136,6 +136,17 @@ def _wrap_errors(method):
     return wrapper
 
 
+def _config_edit(method):
+    """A project's translator settings take one change at a time."""
+
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with file_lock(self._require_project().project_file):
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
 def split_api_keys(value: str | None) -> tuple[str, ...]:
     """The keys in one field: one per line, or several separated by commas."""
     if not value:
@@ -1346,6 +1357,7 @@ class Api:
         return settings.model_dump(mode="json")
 
     @_wrap_errors
+    @_config_edit
     def save_translator_settings(
         self,
         provider: str | None = None,
@@ -1406,6 +1418,7 @@ class Api:
         return {"api_keys": list(secrets)}
 
     @_wrap_errors
+    @_config_edit
     def save_provider_interface(
         self,
         values: dict,
@@ -1483,6 +1496,7 @@ class Api:
         return {"interface": self._interface_payload(interface)}
 
     @_wrap_errors
+    @_config_edit
     def activate_provider_interface(self, interface_id: str) -> dict:
         project = self._require_project()
         translator = project.config.translator
@@ -1496,6 +1510,7 @@ class Api:
         return {"active_interface_id": interface_id}
 
     @_wrap_errors
+    @_config_edit
     def update_provider_interface_parameters(
         self,
         interface_id: str,
@@ -1544,6 +1559,7 @@ class Api:
         return {"interface": self._interface_payload(interface)}
 
     @_wrap_errors
+    @_config_edit
     def delete_provider_interface(self, interface_id: str) -> dict:
         project = self._require_project()
         translator = project.config.translator

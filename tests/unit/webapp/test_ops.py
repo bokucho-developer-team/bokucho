@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 
 import pytest
 
@@ -14,6 +14,7 @@ from bokucho.application.translation_limits import TranslationLane
 from bokucho.infrastructure.credentials import Base64CredentialStore, interface_credential_scope
 from bokucho.model import Status, StringFile, TextUnit
 from bokucho.project import Project, TranslatorConfig
+from bokucho.sync.atomic import file_lock
 from bokucho.translators import provider_default_base_url
 from bokucho.webapp import registry as registry_module
 from bokucho.webapp.api import Api
@@ -407,6 +408,28 @@ def test_provider_interfaces_are_saved_and_activated_independently(
         "gemini", "https://generativelanguage.googleapis.com/v1beta/openai/"
     ) == ("gemini-secret",)
     assert store.get_all("claude", "https://api.anthropic.com") == ("claude-secret",)
+
+
+def test_a_save_made_while_another_interface_is_put_in_use_keeps_both(
+    app_state, event_bus, tmp_path: Path
+) -> None:
+    api = Api(app_state, event_bus, credential_store=Base64CredentialStore(tmp_path / "c.json"))
+    project = _open_project(api, tmp_path)
+    values = {"provider": "claude", "model": "claude-sonnet-4-6"}
+    first = api.save_provider_interface({**values, "name": "One"})["interface"]["id"]
+    second = api.save_provider_interface({**values, "name": "Two"})["interface"]["id"]
+
+    use = Thread(target=api.activate_provider_interface, args=(second,))
+    with file_lock(project.project_file):
+        use.start()
+        use.join(0.2)
+        assert "error" not in api.save_provider_interface({"id": first, "name": "Renamed"})
+    use.join(5)
+
+    loaded = Project.load(project.root).config.translator
+    assert not use.is_alive()
+    assert loaded.active_interface_id == second
+    assert [item.name for item in loaded.interfaces] == ["Renamed", "Two"]
 
 
 def test_a_new_project_lists_no_interface_and_none_is_active(
