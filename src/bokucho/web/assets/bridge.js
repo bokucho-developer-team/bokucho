@@ -275,6 +275,7 @@ const DEV_CREDENTIALS = new Map([
   ["gemini|/dev-api/gemini", ["dev-api-key"]],
   ["claude|/dev-api/claude", ["dev-api-key"]],
 ]);
+let devInterfaceCount = DEV_PROVIDER_CATALOG.interfaces.length;
 const devCredentialScope = (item) =>
   `${item.provider}|${
     item.base_url ?? DEV_PROVIDER_CATALOG.providers.find((entry) => entry.key === item.provider)?.base_url
@@ -615,8 +616,9 @@ const devShim = {
     if (item) {
       Object.assign(item, values);
     } else {
-      item = { ...values, id: `dev-${interfaces.length + 1}` };
+      item = { ...values, id: `dev-${++devInterfaceCount}` };
       interfaces.push(item);
+      DEV_PROVIDER_CATALOG.active_interface_id ??= item.id;
     }
     const scope = devCredentialScope(item);
     const keys = devSplitKeys(apiKey);
@@ -630,7 +632,23 @@ const devShim = {
   },
   update_provider_interface_parameters: () =>
     resolved({ interface: devInterface(DEV_PROVIDER_CATALOG.interfaces[0]) }),
-  delete_provider_interface: () => resolved({ deleted: true }),
+  delete_provider_interface: (interfaceId) => {
+    const interfaces = DEV_PROVIDER_CATALOG.interfaces;
+    const at = interfaces.findIndex((entry) => entry.id === interfaceId);
+    if (at === -1) {
+      return Promise.reject(
+        new BridgeError("validation", `Unknown translator interface: ${interfaceId}`),
+      );
+    }
+    interfaces.splice(at, 1);
+    if (DEV_PROVIDER_CATALOG.active_interface_id === interfaceId) {
+      DEV_PROVIDER_CATALOG.active_interface_id = interfaces[0]?.id ?? null;
+    }
+    return resolved({
+      deleted: interfaceId,
+      active_interface_id: DEV_PROVIDER_CATALOG.active_interface_id,
+    });
+  },
   clear_provider_interface_keys: (interfaceId) => {
     const item = DEV_PROVIDER_CATALOG.interfaces.find((entry) => entry.id === interfaceId);
     if (!item) {
