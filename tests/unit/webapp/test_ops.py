@@ -18,6 +18,7 @@ from bokucho.model import Status, StringFile, TextUnit
 from bokucho.project import Project, TranslatorConfig
 from bokucho.sync.atomic import file_lock
 from bokucho.translators import provider_default_base_url
+from bokucho.webapp import api as api_module
 from bokucho.webapp import registry as registry_module
 from bokucho.webapp.api import Api
 from bokucho.webapp.registry import JOBS
@@ -413,7 +414,7 @@ def test_provider_interfaces_are_saved_and_activated_independently(
 
 
 def test_a_save_made_while_another_interface_is_put_in_use_keeps_both(
-    app_state, event_bus, tmp_path: Path
+    app_state, event_bus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     api = Api(app_state, event_bus, credential_store=Base64CredentialStore(tmp_path / "c.json"))
     project = _open_project(api, tmp_path)
@@ -421,12 +422,23 @@ def test_a_save_made_while_another_interface_is_put_in_use_keeps_both(
     first = api.save_provider_interface({**values, "name": "One"})["interface"]["id"]
     second = api.save_provider_interface({**values, "name": "Two"})["interface"]["id"]
 
+    attempted = Event()
+
+    def signal_lock(path: Path):
+        attempted.set()
+        return file_lock(path)
+
     use = Thread(target=api.activate_provider_interface, args=(second,))
-    with file_lock(project.project_file):
-        use.start()
-        use.join(0.2)
-        assert "error" not in api.save_provider_interface({"id": first, "name": "Renamed"})
-    use.join(5)
+    monkeypatch.setattr(api_module, "file_lock", signal_lock)
+    try:
+        with file_lock(project.project_file):
+            use.start()
+            assert attempted.wait(5), "Use did not reach the project config lock"
+            use.join(0.2)
+            assert use.is_alive()
+            assert "error" not in api.save_provider_interface({"id": first, "name": "Renamed"})
+    finally:
+        use.join(5)
 
     loaded = Project.load(project.root).config.translator
     assert not use.is_alive()
@@ -448,6 +460,37 @@ def test_a_new_project_lists_no_interface_and_none_is_active(
 
     assert catalog["interfaces"] == []
     assert catalog["active_interface_id"] is None
+
+
+def test_legacy_translator_is_available_and_can_be_saved(api: Api, tmp_path: Path) -> None:
+    project = _open_project(api, tmp_path)
+    config = project.project_file.read_text(encoding="utf-8")
+    project.project_file.write_text(
+        config.replace("interfaces = []", 'base_url = "http://localhost:1234/v1"')
+        .replace('provider = "claude"', 'provider = "local"')
+        .replace('model = "claude-opus-4-8"', 'model = "legacy-model"'),
+        encoding="utf-8",
+    )
+    assert "error" not in api.open_project(str(project.root))
+
+    catalog = api.provider_interfaces()
+    (interface,) = catalog["interfaces"]
+    assert catalog["active_interface_id"] == interface["id"]
+    assert (interface["provider"], interface["model"], interface["base_url"]) == (
+        "local",
+        "legacy-model",
+        "http://localhost:1234/v1",
+    )
+    assert Project.load(project.root).config.translator.active_interface_id == interface["id"]
+    assert "error" not in api.save_provider_interface({"id": interface["id"], "name": "Migrated"})
+    assert "error" not in api.open_project(str(project.root))
+    saved = Project.load(project.root).config.translator.selected_interface()
+    assert (saved.id, saved.name, saved.provider, saved.model) == (
+        interface["id"],
+        "Migrated",
+        "local",
+        "legacy-model",
+    )
 
 
 def test_every_interface_can_be_deleted(app_state, event_bus, tmp_path: Path) -> None:

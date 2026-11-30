@@ -450,6 +450,7 @@
     <message><source>Model identifier</source><translation>Model identifier</translation></message>
     <message><source>Fetch models</source><translation>Fetch models</translation></message>
     <message><source>{count} API keys stored</source><translation>{count} API keys stored</translation></message>
+    <message><source>Enter a Base URL to fetch models.</source><translation>Enter a Base URL to fetch models.</translation></message>
     <message><source>Enter a key to fetch models.</source><translation>Enter a key to fetch models.</translation></message>
     <message><source>Stored keys stay with their own address. Enter a key for this one.</source><translation>Stored keys stay with their own address. Enter a key for this one.</translation></message>
     <message><source>{count} models available.</source><translation>{count} models available.</translation></message>

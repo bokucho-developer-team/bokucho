@@ -50,6 +50,7 @@ game_path = ""                  # path to the game exe/data to extract from
 provider = "claude"             # claude | openai | local (plugin seam #2)
 model = "claude-opus-4-8"
 batch_size = 20
+interfaces = []
 
 [glossary]
 path = "glossary.json"

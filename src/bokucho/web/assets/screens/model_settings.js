@@ -584,7 +584,7 @@ class InterfaceEditor {
     for (const [key, input] of Object.entries(this.parameterInputs)) input.value = fields[key];
     this.picker.setMenuOpen(false);
     this.picker.setModels([], item?.model ?? "");
-    this.setModelStatus(this.keyPrompt(Boolean(item?.credential_count)), false);
+    this.setModelStatus(this.connectionPrompt(Boolean(item?.credential_count)), false);
     this.setStatus("", false);
     this.renderProviderChoices();
     this.renderHead(active);
@@ -669,17 +669,20 @@ class InterfaceEditor {
     this.storedAddress = this.baseUrl.value;
     this.picker.setMenuOpen(false);
     this.picker.setModels([], "");
-    this.setModelStatus(this.keyPrompt(Boolean(this.firstKey())), false);
+    this.setModelStatus(this.connectionPrompt(Boolean(this.firstKey())), false);
     this.renderHead(false);
     this.showSettings();
     this.updateDirty();
   }
 
   // The Local provider lists its models without a key.
-  keyPrompt(hasKey) {
-    return hasKey || this.provider?.key === "local"
-      ? ""
-      : this.ctx.t("ModelSettings", "Enter a key to fetch models.");
+  connectionPrompt(hasKey) {
+    const { t } = this.ctx;
+    if (!this.provider) return "";
+    if (this.provider.key === "local") {
+      return this.baseUrl.value.trim() ? "" : t("ModelSettings", "Enter a Base URL to fetch models.");
+    }
+    return hasKey ? "" : t("ModelSettings", "Enter a key to fetch models.");
   }
 
   // Until a new interface has a provider, its settings show what comes next
@@ -768,6 +771,8 @@ class InterfaceEditor {
   // for that address only.
   followAddress() {
     const { t } = this.ctx;
+    const localPrompt = this.provider?.key === "local" ? this.connectionPrompt(false) : null;
+    if (localPrompt !== null) this.setModelStatus(localPrompt, false);
     if (!this.item?.credential_count) return;
     const address = this.baseUrl.value.trim() || this.provider.base_url;
     const away = !sameAddress(this.storedAddress, address);
@@ -776,17 +781,21 @@ class InterfaceEditor {
     if (away) {
       this.keysAtStored = this.apiKey.value;
       this.apiKey.value = "";
-      this.setModelStatus(
-        t("ModelSettings", "Stored keys stay with their own address. Enter a key for this one."),
-        false,
-      );
+      if (localPrompt === null) {
+        this.setModelStatus(
+          t("ModelSettings", "Stored keys stay with their own address. Enter a key for this one."),
+          false,
+        );
+      }
     } else {
       const typed = this.apiKey.value.trim() !== "";
       this.apiKey.value = this.keysAtStored;
-      this.setModelStatus(
-        typed ? t("ModelSettings", "The key typed for the other address was removed.") : "",
-        false,
-      );
+      if (typed || localPrompt === null) {
+        this.setModelStatus(
+          localPrompt || (typed ? t("ModelSettings", "The key typed for the other address was removed.") : ""),
+          false,
+        );
+      }
     }
     this.renderKeys();
     this.updateDirty();
@@ -1009,6 +1018,7 @@ class ModelSettingsScreen {
     this.catalog = { providers: [], interfaces: [], active_interface_id: null };
     this.refreshes = 0;
     this.shownRefresh = 0;
+    this.selectionGeneration = 0;
     this.selectedId = null;
     this.list = el("div", { class: "interface-list" });
     this.addButton = el("button", {
@@ -1054,7 +1064,7 @@ class ModelSettingsScreen {
 
   async refresh({ reload = false } = {}) {
     const asked = ++this.refreshes;
-    const shownBefore = this.selectedId;
+    const selectionGeneration = this.selectionGeneration;
     const catalog = await this.ctx.bridge.provider_interfaces();
     // A list read before the one on show is older than it.
     if (asked < this.shownRefresh) return;
@@ -1076,9 +1086,8 @@ class ModelSettingsScreen {
     this.renderList();
     // Typed changes outlive a refresh from elsewhere; they go only when the
     // interface they belong to is gone or the user saved or discarded them.
-    // A reload that was asked for another interface does not replace the
-    // draft of the one opened since.
-    const forced = reload && this.selectedId === shownBefore;
+    // A selection made while the reload was pending may have a new draft.
+    const forced = reload && this.selectionGeneration === selectionGeneration;
     if (forced || !kept || !this.editor.isDirty()) this.loadEditor();
     else this.editor.setActive(this.isActive(this.interfaceFor(this.selectedId)));
   }
@@ -1135,6 +1144,7 @@ class ModelSettingsScreen {
   async select(id) {
     if (id === this.selectedId) return;
     if (!(await this.confirmDiscard())) return;
+    this.selectionGeneration += 1;
     this.selectedId = id;
     this.renderList();
     this.loadEditor();

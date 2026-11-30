@@ -450,6 +450,7 @@
     <message><source>Model identifier</source><translation>模型識別碼</translation></message>
     <message><source>Fetch models</source><translation>自動取得模型</translation></message>
     <message><source>{count} API keys stored</source><translation>已儲存 {count} 組 API Key</translation></message>
+    <message><source>Enter a Base URL to fetch models.</source><translation>輸入 Base URL 以自動取得模型。</translation></message>
     <message><source>Enter a key to fetch models.</source><translation>輸入 API Key 以自動取得模型。</translation></message>
     <message><source>Stored keys stay with their own address. Enter a key for this one.</source><translation>已儲存的 API Key 只用於原本的網址，請為這個網址輸入 API Key。</translation></message>
     <message><source>{count} models available.</source><translation>可使用 {count} 個模型。</translation></message>
