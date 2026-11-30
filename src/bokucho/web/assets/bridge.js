@@ -251,7 +251,6 @@ const DEV_PROVIDER_CATALOG = {
       rpd: 1500,
       temperature: 0.2,
       thinking_level: "medium",
-      credential_count: 1,
     },
     {
       id: "dev-claude",
@@ -266,12 +265,32 @@ const DEV_PROVIDER_CATALOG = {
       rpd: 1000,
       temperature: null,
       thinking_level: "high",
-      credential_count: 1,
     },
   ],
   active_interface_id: "dev-gemini",
 };
 
+// Keys are stored per provider and endpoint, so interfaces at one address share them.
+const DEV_CREDENTIALS = new Map([
+  ["gemini|/dev-api/gemini", ["dev-api-key"]],
+  ["claude|/dev-api/claude", ["dev-api-key"]],
+]);
+const devCredentialScope = (item) =>
+  `${item.provider}|${
+    item.base_url ?? DEV_PROVIDER_CATALOG.providers.find((entry) => entry.key === item.provider)?.base_url
+  }`;
+const devInterface = (item) => ({
+  ...item,
+  credential_count: (DEV_CREDENTIALS.get(devCredentialScope(item)) ?? []).length,
+});
+const devSplitKeys = (value) => [
+  ...new Set(
+    String(value ?? "")
+      .split(/[\n,]/)
+      .map((part) => part.trim())
+      .filter(Boolean),
+  ),
+];
 const resolved = (value) => Promise.resolve(value);
 const findDevUnit = (sourceFile, id) =>
   DEV_UNITS.find((row) => row.source_file === sourceFile && row.id === id);
@@ -576,28 +595,41 @@ const devShim = {
   get_settings: () => resolved({}),
   save_project_settings: () => resolved({}),
   save_translator_settings: () => resolved({}),
-  provider_interfaces: () => resolved(structuredClone(DEV_PROVIDER_CATALOG)),
+  provider_interfaces: () =>
+    resolved({
+      ...structuredClone(DEV_PROVIDER_CATALOG),
+      interfaces: DEV_PROVIDER_CATALOG.interfaces.map(devInterface),
+    }),
   provider_interface_keys: (interfaceId) => {
     const item = DEV_PROVIDER_CATALOG.interfaces.find((entry) => entry.id === interfaceId);
-    return resolved({ api_keys: item?.credential_count ? ["dev-api-key"] : [] });
+    return resolved({ api_keys: [...(DEV_CREDENTIALS.get(devCredentialScope(item ?? {})) ?? [])] });
   },
   activate_provider_interface: (interfaceId) => {
     DEV_PROVIDER_CATALOG.active_interface_id = interfaceId;
     return resolved({ active_interface_id: interfaceId });
   },
-  save_provider_interface: (values) => {
+  save_provider_interface: (values, apiKey = null, replaceKeys = false) => {
     const interfaces = DEV_PROVIDER_CATALOG.interfaces;
     let item = interfaces.find((entry) => entry.id === values.id);
+    const previousScope = item ? devCredentialScope(item) : null;
     if (item) {
       Object.assign(item, values);
     } else {
-      item = { ...values, id: `dev-${interfaces.length + 1}`, credential_count: 0 };
+      item = { ...values, id: `dev-${interfaces.length + 1}` };
       interfaces.push(item);
     }
-    return resolved({ interface: structuredClone(item) });
+    const scope = devCredentialScope(item);
+    const keys = devSplitKeys(apiKey);
+    DEV_CREDENTIALS.set(
+      scope,
+      replaceKeys && scope === previousScope
+        ? keys
+        : [...new Set([...(DEV_CREDENTIALS.get(scope) ?? []), ...keys])],
+    );
+    return resolved({ interface: devInterface(item) });
   },
   update_provider_interface_parameters: () =>
-    resolved({ interface: DEV_PROVIDER_CATALOG.interfaces[0] }),
+    resolved({ interface: devInterface(DEV_PROVIDER_CATALOG.interfaces[0]) }),
   delete_provider_interface: () => resolved({ deleted: true }),
   clear_provider_interface_keys: (interfaceId) => {
     const item = DEV_PROVIDER_CATALOG.interfaces.find((entry) => entry.id === interfaceId);
@@ -606,8 +638,8 @@ const devShim = {
         new BridgeError("validation", `Unknown translator interface: ${interfaceId}`),
       );
     }
-    item.credential_count = 0;
-    return resolved({ interface: structuredClone(item) });
+    DEV_CREDENTIALS.delete(devCredentialScope(item));
+    return resolved({ interface: devInterface(item) });
   },
   discover_provider_models: () =>
     resolved({ models: ["gemini-2.5-flash", "gemini-2.5-pro"] }),
