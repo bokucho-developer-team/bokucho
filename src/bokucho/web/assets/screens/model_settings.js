@@ -564,7 +564,6 @@ class InterfaceEditor {
   }
 
   load(providers, provider, item, active) {
-    const { t } = this.ctx;
     if ((item?.id ?? null) !== (this.item?.id ?? null)) this.body.scrollTop = 0;
     this.lookUpModels("");
     this.loadToken += 1;
@@ -578,10 +577,7 @@ class InterfaceEditor {
     for (const [key, input] of Object.entries(this.parameterInputs)) input.value = fields[key];
     this.picker.setMenuOpen(false);
     this.picker.setModels([], item?.model ?? "");
-    this.setModelStatus(
-      item?.credential_count ? "" : t("ModelSettings", "Enter a key to fetch models."),
-      false,
-    );
+    this.setModelStatus(this.keyPrompt(Boolean(item?.credential_count)), false);
     this.setStatus("", false);
     this.renderProviderChoices();
     this.renderHead(active);
@@ -666,13 +662,17 @@ class InterfaceEditor {
     this.storedAddress = this.baseUrl.value;
     this.picker.setMenuOpen(false);
     this.picker.setModels([], "");
-    this.setModelStatus(
-      this.firstKey() ? "" : this.ctx.t("ModelSettings", "Enter a key to fetch models."),
-      false,
-    );
+    this.setModelStatus(this.keyPrompt(Boolean(this.firstKey())), false);
     this.renderHead(false);
     this.showSettings();
     this.updateDirty();
+  }
+
+  // The Local provider lists its models without a key.
+  keyPrompt(hasKey) {
+    return hasKey || this.provider?.key === "local"
+      ? ""
+      : this.ctx.t("ModelSettings", "Enter a key to fetch models.");
   }
 
   // Until a new interface has a provider, its settings show what comes next
