@@ -726,7 +726,7 @@ class InterfaceEditor {
       name: this.name.value,
       baseUrl: this.baseUrl.value,
       model: this.picker.current(),
-      keys: !this.keysVisible() || this.apiKey.value === this.storedKeys ? "" : this.apiKey.value,
+      keys: !this.keysVisible() || this.apiKey.value === this.storedKeys ? null : this.apiKey.value,
       fields,
     });
   }
