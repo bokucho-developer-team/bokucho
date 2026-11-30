@@ -9,6 +9,8 @@ from threading import Event, Thread
 
 import pytest
 
+from bokucho.application.contracts import NeverCancelled, NullProgressSink
+from bokucho.application.errors import ValidationFailure
 from bokucho.application.projects import CreateProjectRequest, create_project, string_filename
 from bokucho.application.translation_limits import TranslationLane
 from bokucho.infrastructure.credentials import Base64CredentialStore, interface_credential_scope
@@ -492,6 +494,31 @@ def test_translation_jobs_need_a_chosen_interface(
 
     assert refused["error"]["message"] == "Choose a translation interface first."
     assert api.jobs.state.value == "idle"
+
+
+@pytest.mark.parametrize("job", ["translate", "glossary"])
+def test_translation_jobs_refuse_to_run_without_a_chosen_interface(
+    api: Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, job: str
+) -> None:
+    project = _seed_project(
+        api,
+        tmp_path,
+        job,
+        [StringFile(source_file="a.lsb", units=[TextUnit(id="u1", source="こんにちは")])],
+    )
+    assert "error" not in api.open_project(str(project.root))
+    lanes_built: list[object] = []
+    monkeypatch.setattr(
+        registry_module,
+        "make_translation_lanes",
+        lambda *args, **kwargs: lanes_built.append(args),
+    )
+    operation = JOBS[job](api.state)
+
+    with pytest.raises(ValidationFailure, match="Choose a translation interface first."):
+        operation(NullProgressSink(), NeverCancelled())
+
+    assert lanes_built == []
 
 
 def test_interface_concurrency_is_saved_with_its_parameters_and_bounded(
