@@ -171,7 +171,14 @@ export function mount(container, ctx) {
   container.replaceChildren(screen.element);
   const refresh = () => screen.refresh();
   refresh().catch((error) => ctx.showError(error));
-  return { refresh, unmount: () => screen.editor.lookUpModels("") };
+  return {
+    refresh,
+    unmount: () => screen.editor.lookUpModels(""),
+    confirmDiscard: () =>
+      screen.confirmDiscard(
+        ctx.t("ModelSettings", "The Model screen has unsaved changes. Discard them?"),
+      ),
+  };
 }
 
 // The model list is a menu of whatever the provider reports, with a last
@@ -1113,15 +1120,17 @@ class ModelSettingsScreen {
     ]);
   }
 
+  async confirmDiscard(message = this.ctx.t("ModelSettings", "Discard unsaved changes?")) {
+    if (!this.editor.isDirty()) return true;
+    return Boolean(await confirmDialog(this.ctx, {
+      message,
+      confirmText: this.ctx.t("ModelSettings", "Discard"),
+    }));
+  }
+
   async select(id) {
     if (id === this.selectedId) return;
-    if (this.editor.isDirty()) {
-      const discard = await confirmDialog(this.ctx, {
-        message: this.ctx.t("ModelSettings", "Discard unsaved changes?"),
-        confirmText: this.ctx.t("ModelSettings", "Discard"),
-      });
-      if (!discard) return;
-    }
+    if (!(await this.confirmDiscard())) return;
     this.selectedId = id;
     this.renderList();
     this.loadEditor();

@@ -490,6 +490,7 @@
     <message><source>Enter a number from {min} to {max}.</source><translation>請輸入 {min} 到 {max} 之間的數字。</translation></message>
     <message><source>The key typed for the other address was removed.</source><translation>為另一個網址輸入的 API Key 已移除。</translation></message>
     <message><source>Custom address</source><translation>自訂網址</translation></message>
+    <message><source>The Model screen has unsaved changes. Discard them?</source><translation>模型畫面有未儲存的變更，要捨棄嗎？</translation></message>
   </context>
   <context>
     <name>Glossary</name>

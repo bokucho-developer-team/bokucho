@@ -987,7 +987,10 @@ dom.jobStatusButton.addEventListener("click", () => {
   if (appState.project !== null) navigate("translation-dashboard");
 });
 
+// A language change drops unsaved work kept on a screen only when the user
+// agrees; otherwise the language stays.
 async function setLocale(locale) {
+  if (!(await screenHost.confirmClear())) return false;
   uiLocale = locale;
   await loadCatalog(bridge, uiLocale);
   await storeAppearance();
@@ -998,6 +1001,7 @@ async function setLocale(locale) {
   buildSidebar();
   setJobExpanded(jobExpanded);
   renderRoute();
+  return true;
 }
 
 // -- bootstrap ---------------------------------------------------------

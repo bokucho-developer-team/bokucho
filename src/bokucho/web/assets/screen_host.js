@@ -56,5 +56,14 @@ export function createScreenHost(container, { persistentRoutes = new Set() } = {
     container.replaceChildren();
   }
 
-  return { show, hide: deactivate, clear };
+  // A kept screen holding work the user has not saved can refuse a rebuild
+  // that would drop it.
+  async function confirmClear() {
+    for (const entry of cached.values()) {
+      if (entry.screen?.confirmDiscard && !(await entry.screen.confirmDiscard())) return false;
+    }
+    return true;
+  }
+
+  return { show, hide: deactivate, clear, confirmClear };
 }

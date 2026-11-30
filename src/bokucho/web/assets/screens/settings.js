@@ -263,8 +263,14 @@ function localeSelect(ctx) {
   select.addEventListener("change", () => {
     ctx
       .setLocale(select.value)
-      // The screen is rebuilt in the new language; the reader stays on the control they used.
-      .then(() => document.getElementById("interface-locale")?.focus())
+      .then((changed) => {
+        if (!changed) {
+          select.value = ctx.locale();
+          return;
+        }
+        // The screen is rebuilt in the new language; the reader stays on the control they used.
+        document.getElementById("interface-locale")?.focus();
+      })
       .catch((err) => ctx.showError(err));
   });
   return select;
