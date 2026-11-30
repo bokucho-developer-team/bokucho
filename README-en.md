@@ -15,7 +15,7 @@ It supports **KiriKiri / KAG**, **LiveMaker / LiveNovel**, **Ren'Py**, **RPG Mak
 
 - **Complete desktop workflow**: Create projects, extract, translate, review, run quality checks, and release in one app.
 - **Major AI providers**: Built-in support for Claude, Gemini, OpenRouter, OpenAI, and DeepSeek, plus any OpenAI-compatible API, including local services such as Ollama and LM Studio.
-- **Human work stays**: Machine drafts and reviewed translations are kept apart, and translation runs process untranslated content only.
+- **Human work stays**: Machine drafts and reviewed translations are kept apart, and neither a translation run nor a restart changes a reviewed translation.
 - **Consistent names**: Project and global glossaries, a prompt library, context, token-aware batching, API key rotation, and rate limits.
 - **Source-language filtering**: BCP 47 language tags filter each line before it is sent. Other lines in mixed-language content keep their text and position.
 - **Quality checks**: Variables, control codes, formatting, line counts, leftover source text, target language, and glossary usage.
@@ -56,7 +56,7 @@ Download `Bokucho-Windows-x64.zip` from [Releases](../../releases), extract it t
 ### 3. Configure a translation model
 
 1. Open **Model**.
-2. Select a service under **Providers**, then click **Add interface**.
+2. Click **Add interface**, then select a service under **Providers**.
 3. Enter **API keys**, select a model, and click **Save**.
 4. Click **Test interface** to confirm the connection, then click **Use interface**.
 
@@ -83,7 +83,7 @@ Select an entry under **Strings**, edit its translation, click **Mark reviewed**
 Untranslated -> MT -> Reviewed
 ```
 
-Translation runs process untranslated content, and reviewed entries stay as they are. To translate an entry again, use the menu beside **Mark reviewed** and choose **Mark untranslated**. For an entry that should not be translated, such as a string the game's scripts use, choose **Mark ignored**; it keeps its original text in the game.
+**Start** translates only untranslated content. To translate machine drafts again as well, open the menu beside **Start** in **Translation dashboard** and choose **Restart**. Neither changes a reviewed entry. To translate one entry again, use the menu beside **Mark reviewed** and choose **Mark untranslated**. For an entry that should not be translated, such as a string the game's scripts use, choose **Mark ignored**; it keeps its original text in the game.
 
 ### 6. Translate images (optional)
 
