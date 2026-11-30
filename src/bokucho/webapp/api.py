@@ -1618,9 +1618,11 @@ class Api:
         interfaces: list[TranslatorInterfaceConfig],
         active_id: str | None,
     ) -> None:
+        # A project with no interface keeps no mirrored interface fields.
+        base = translator if interfaces else TranslatorConfig()
         updated = TranslatorConfig.model_validate(
             {
-                **translator.model_dump(),
+                **base.model_dump(),
                 "interfaces": [item.model_dump() for item in interfaces],
                 "active_interface_id": active_id,
             }

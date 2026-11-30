@@ -449,6 +449,7 @@ def test_every_interface_can_be_deleted(app_state, event_bus, tmp_path: Path) ->
     loaded = Project.load(project.root).config.translator
     assert loaded.interfaces == []
     assert loaded.active_interface_id is None
+    assert loaded == TranslatorConfig()
     assert api.provider_interfaces()["interfaces"] == []
 
 
