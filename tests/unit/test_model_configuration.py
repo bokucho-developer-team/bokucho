@@ -178,3 +178,33 @@ def test_project_save_config_reloads_written_configuration(tmp_path: Path) -> No
         {"type": "punctuation", "profile": "zh-Hant-TW"}
     ]
     assert Project.load(tmp_path).config == result
+
+
+def _interface(provider: str, thinking_level: str | None) -> TranslatorInterfaceConfig:
+    return TranslatorInterfaceConfig(
+        id="main",
+        name="Main",
+        provider=provider,
+        model="model",
+        thinking_level=thinking_level,
+    )
+
+
+def test_a_claude_interface_without_thinking_sends_no_effort() -> None:
+    from bokucho.infrastructure.factories import _request_options
+
+    # The Model screen saves "none" unless another level is chosen; Claude has no such effort.
+    assert "output_config" not in _request_options(_interface("claude", "none"))
+
+
+@pytest.mark.parametrize("level", ["low", "medium", "high", "xhigh", "max"])
+def test_a_claude_interface_sends_its_thinking_level_as_effort(level: str) -> None:
+    from bokucho.infrastructure.factories import _request_options
+
+    assert _request_options(_interface("claude", level))["output_config"] == {"effort": level}
+
+
+def test_an_openai_compatible_interface_still_sends_none_as_reasoning_effort() -> None:
+    from bokucho.infrastructure.factories import _request_options
+
+    assert _request_options(_interface("openai", "none"))["reasoning_effort"] == "none"

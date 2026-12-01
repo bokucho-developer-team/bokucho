@@ -86,6 +86,9 @@ def _request_options(config: TranslatorInterfaceConfig) -> dict[str, object]:
     if config.thinking_level is None:
         return request_options
     if config.provider == "claude":
+        if config.thinking_level == "none":
+            # Claude's effort runs from low to max; "none" asks for no level at all.
+            return request_options
         request_options["output_config"] = {
             **request_options.get("output_config", {}),
             "effort": config.thinking_level,
