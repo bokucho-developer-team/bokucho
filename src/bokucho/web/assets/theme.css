@@ -4977,8 +4977,13 @@ mark.replace-new {
   margin-bottom: 20px;
 }
 
+/* The window's bottom-right corner, clear of both edges, whatever the list's length. */
 .launcher-version {
-  margin: 32px 0 0;
+  position: fixed;
+  right: 24px;
+  bottom: 16px;
+  margin: 0;
+  pointer-events: none;
   text-align: right;
   font-family: var(--font-family-small);
   font-size: calc(11px * var(--font-scale));
