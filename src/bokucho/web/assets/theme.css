@@ -4977,6 +4977,14 @@ mark.replace-new {
   margin-bottom: 20px;
 }
 
+.launcher-version {
+  margin: 32px 0 0;
+  text-align: right;
+  font-family: var(--font-family-small);
+  font-size: calc(11px * var(--font-scale));
+  color: var(--text-faint);
+}
+
 .section-heading {
   font-family: var(--font-family-small);
   font-size: calc(11px * var(--font-scale));

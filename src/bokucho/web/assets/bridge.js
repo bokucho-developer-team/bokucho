@@ -393,6 +393,7 @@ const devShim = {
   begin_window_resize: () => resolved({ resizing: true }),
   close_window: () => resolved({ closed: true }),
   forget_project: () => resolved([]),
+  app_version: () => resolved({ version: "preview" }),
   recent_projects: () =>
     resolved([
       {
