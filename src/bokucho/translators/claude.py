@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 
 from bokucho.application.errors import (
@@ -32,6 +33,18 @@ _MISSING_DEP_MSG = (
     "The Claude translator requires the anthropic SDK. Install it with:\n"
     "    pip install 'bokucho[claude]'"
 )
+
+# Claude Opus 4.7 and later, the Claude 5 generation and Fable / Mythos answer a
+# request that sets temperature, top_p or top_k with a 400.
+_NO_SAMPLING_MODELS = re.compile(
+    r"claude-(?:opus-4-[7-9]|(?:opus|sonnet|haiku)-(?:[5-9]|\d{2,})|fable|mythos)(?![a-z])"
+)
+SAMPLING_OPTIONS = ("temperature", "top_p", "top_k")
+
+
+def accepts_sampling(model: str) -> bool:
+    """Whether ``model`` takes temperature, top_p and top_k."""
+    return _NO_SAMPLING_MODELS.search(model.lower()) is None
 
 
 class ClaudeTranslator(ProviderTranslator):
@@ -79,6 +92,12 @@ class ClaudeTranslator(ProviderTranslator):
         try:
             log_prompt(_log, system, user)
             request_options = {"max_tokens": 8192, **self.request_options, **options}
+            if not accepts_sampling(self.model):
+                dropped = [key for key in SAMPLING_OPTIONS if key in request_options]
+                for key in dropped:
+                    del request_options[key]
+                if dropped:
+                    _log.debug("%s takes no %s; not sent.", self.model, ", ".join(dropped))
             with self.client.messages.stream(
                 model=self.model,
                 system=system,
