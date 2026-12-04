@@ -9,6 +9,7 @@
   </context>
   <context>
     <name>Launcher</name>
+    <message><source>Bokucho {version}</source><translation>Bokucho {version}</translation></message>
     <message><source>Create project</source><translation>建立專案</translation></message>
     <message><source>Projects</source><translation>專案</translation></message>
     <message><source>Open folder</source><translation>開啟資料夾</translation></message>

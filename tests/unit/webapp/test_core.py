@@ -57,3 +57,7 @@ def test_the_window_calls_the_sink_the_page_registers() -> None:
     assert "bokucho.onEvent(" in (package / "webapp" / "events.py").read_text(encoding="utf-8")
     bridge = (package / "web" / "assets" / "bridge.js").read_text(encoding="utf-8")
     assert "window.bokucho.onEvent = " in bridge
+
+
+def test_app_version_is_the_running_bokucho(api: Api) -> None:
+    assert api.app_version() == {"version": bokucho.__version__}

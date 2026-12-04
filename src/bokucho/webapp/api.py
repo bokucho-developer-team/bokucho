@@ -408,6 +408,11 @@ class Api:
         return self.recent_projects()
 
     @_wrap_errors
+    def app_version(self) -> dict[str, str]:
+        """The version of Bokucho that is running, which the Projects screen shows."""
+        return {"version": bokucho.__version__}
+
+    @_wrap_errors
     def recent_projects(self) -> list[dict]:
         settings = self.state.settings.load()
         records = []

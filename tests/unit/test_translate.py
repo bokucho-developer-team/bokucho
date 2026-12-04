@@ -175,6 +175,69 @@ def test_claude_translator_forwards_base_url_and_request_options(monkeypatch):
     assert request_args["max_tokens"] == 1024
 
 
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-opus-4-8",
+        "claude-opus-4-7",
+        "claude-opus-5-5",
+        "claude-sonnet-5",
+        "claude-haiku-5-5",
+        "claude-fable-5-2",
+        "us.anthropic.claude-opus-4-7",
+    ],
+)
+def test_claude_translator_sends_no_sampling_to_a_model_that_refuses_it(monkeypatch, model):
+    from bokucho.translators import claude
+
+    request_args = {}
+
+    def answer(**kwargs):
+        request_args.update(kwargs)
+        return '["target"]'
+
+    monkeypatch.setattr(claude.anthropic, "Anthropic", lambda **_: ClaudeStreamClient(answer))
+    translator = claude.ClaudeTranslator(
+        model=model,
+        api_key="secret",
+        request_options={"temperature": 0.1, "top_p": 0.9, "max_tokens": 1024},
+    )
+
+    # The glossary job adds its own temperature to the call.
+    assert translator.complete("system", "user", temperature=0) == '["target"]'
+
+    assert "temperature" not in request_args
+    assert "top_p" not in request_args
+    assert request_args["max_tokens"] == 1024
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-sonnet-4-6",
+        "claude-opus-4-6",
+        "claude-haiku-4-5-20251001",
+        "claude-sonnet-4-20250514",
+        "claude-3-5-haiku-20241022",
+    ],
+)
+def test_claude_translator_keeps_sampling_for_a_model_that_takes_it(monkeypatch, model):
+    from bokucho.translators import claude
+
+    request_args = {}
+
+    def answer(**kwargs):
+        request_args.update(kwargs)
+        return '["target"]'
+
+    monkeypatch.setattr(claude.anthropic, "Anthropic", lambda **_: ClaudeStreamClient(answer))
+    translator = claude.ClaudeTranslator(model=model, api_key="secret")
+
+    translator.complete("system", "user", temperature=0)
+
+    assert request_args["temperature"] == 0
+
+
 def test_provider_failure_does_not_include_sdk_message():
     from bokucho.translators.claude import ClaudeTranslator
 

@@ -8,6 +8,8 @@ export function mount(container, ctx) {
   const { bridge, t } = ctx;
   const error = el("p", { class: "severity-error" });
   const list = el("div", { id: "recentProjectsList", class: "recent-project-list" });
+  // Which Bokucho is running, for a problem report or a question about a release.
+  const version = el("p", { class: "launcher-version muted" });
   container.replaceChildren(el("div", { class: "launcher-screen" }, [
     launcherHeader(t),
     launcherActions(ctx, error),
@@ -16,6 +18,7 @@ export function mount(container, ctx) {
       el("h2", { class: "section-heading", text: t("Launcher", "Recent projects") }),
       list,
     ]),
+    version,
   ]));
 
   function renderRecords(records) {
@@ -29,6 +32,12 @@ export function mount(container, ctx) {
   }
 
   refresh().catch((err) => ctx.showError(err));
+  bridge
+    .app_version()
+    .then(({ version: number }) => {
+      version.textContent = t("Launcher", "Bokucho {version}", { version: number });
+    })
+    .catch((err) => ctx.showError(err));
 
   return { refresh, unmount() {} };
 }
