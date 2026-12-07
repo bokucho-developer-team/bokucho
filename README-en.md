@@ -36,7 +36,7 @@ It supports **KiriKiri / KAG**, **LiveMaker / LiveNovel**, **Ren'Py**, **RPG Mak
 
 The patch is named `<project>-<source language>2<target language>-patcher.exe`, for example `MyGame-ja2zh-tw-patcher.exe`. Players put it in the game folder and run it. A Unity patch needs a network connection when it is applied: it downloads the BepInEx and XUnity.AutoTranslator that fit the game's Unity version.
 
-Godot cannot be translated yet, nor KiriKiri games with encrypted archives or scrambled scripts (a game with `.scn` is translated, and its scrambled `.ks` are skipped).
+Godot cannot be translated yet, nor KiriKiri games with encrypted archives (scripts the engine scrambles itself are translated).
 
 ## Quick start
 

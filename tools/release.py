@@ -83,23 +83,34 @@ def commit_subjects(tag: str, repository: Path = ROOT) -> list[str]:
 
 
 def release_notes(subjects: Iterable[str]) -> str:
-    """The changes users get, grouped by the part of Bokucho they touch."""
-    entries: dict[str, list[str]] = {section: [] for section in SECTIONS}
+    """The changes users get, grouped by the part of Bokucho they touch.
+
+    Each addition gets its own line; fixes are counted, one line per scope, so the
+    notes stay short enough to read.
+    """
+    added: dict[str, list[str]] = {section: [] for section in SECTIONS}
+    fixed: dict[str, dict[str, int]] = {section: {} for section in SECTIONS}
     for subject in subjects:
         match = CONVENTIONAL_SUBJECT.fullmatch(subject)
         if match is None or match["type"] not in MARKERS:
             continue
         scope = match["scope"]
-        description = match["description"]
+        section = SECTION_OF_SCOPE.get(scope, CORE)
         label = f"[{scope}] " if scope else ""
-        entries[SECTION_OF_SCOPE.get(scope, CORE)].append(
-            f"{MARKERS[match['type']]} {label}{description[0].upper()}{description[1:]}"
-        )
-    return "".join(
-        f"{section}\n" + "".join(f"{line}\n" for line in lines) + "\n"
-        for section, lines in entries.items()
-        if lines
-    )
+        if MARKERS[match["type"]] == "+":
+            description = match["description"]
+            added[section].append(f"+ {label}{description[0].upper()}{description[1:]}")
+        else:
+            fixed[section][label] = fixed[section].get(label, 0) + 1
+    notes = ""
+    for section in SECTIONS:
+        lines = added[section] + [
+            f"* {label}{count} fix{'es' if count > 1 else ''}"
+            for label, count in fixed[section].items()
+        ]
+        if lines:
+            notes += f"{section}\n" + "".join(f"{line}\n" for line in lines) + "\n"
+    return notes
 
 
 def write_checksums(files: Sequence[Path], directory: Path) -> list[Path]:

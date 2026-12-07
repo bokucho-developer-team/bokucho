@@ -35,6 +35,9 @@ COUNTS = dict(
     if pair
 )
 
+# "slots|archives in load order|unordered archives", each list comma-separated.
+LAYOUT = os.environ.get("BOKUCHO_TEST_KIRIKIRI_LAYOUT", "")
+
 pytestmark = pytest.mark.skipif(
     GAME is None, reason="set BOKUCHO_TEST_KIRIKIRI to a KiriKiri game folder"
 )
@@ -52,10 +55,19 @@ def _game_folder_untouched():
     assert _snapshot() == before, "the game folder changed"
 
 
+@pytest.mark.skipif(not LAYOUT, reason="set BOKUCHO_TEST_KIRIKIRI_LAYOUT to the expected layout")
+def test_the_layout_is_the_one_expected():
+    # Reading scrambled startup scripts must not move the archives a real game loads.
+    layout = game_layout(GAME)
+    assert "|".join(
+        [layout.slots, ",".join(layout.archives), ",".join(layout.unordered)]
+    ) == LAYOUT
+
+
 def test_every_script_reads_and_rewrites_unchanged():
     layout = game_layout(GAME)
     assert layout.slots in {"loop", "single"}
-    found, _ = scenarios(GAME, layout.archives)
+    found = scenarios(GAME, layout.archives)
     assert found
     for name, source in found.items():
         if name.lower().endswith(".scn"):
@@ -65,6 +77,9 @@ def test_every_script_reads_and_rewrites_unchanged():
         same = {p.id: p.source for p in pieces(text, name, RULES)}
         if data.startswith(b"\xff\xfe"):
             assert encode_script(rewrite(text, name, RULES, same)) == data, name
+        elif data.startswith(b"\xfe\xfe"):
+            # A scrambled script is written back as plain text, so that is what it equals.
+            assert encode_script(rewrite(text, name, RULES, same)) == encode_script(text), name
 
 
 def _scenes():
@@ -109,16 +124,14 @@ def test_extract_gives_lines_with_branches_skipped():
 
 
 @pytest.mark.skipif(not COUNTS, reason="set BOKUCHO_TEST_KIRIKIRI_COUNTS to the expected counts")
-def test_extract_gives_the_expected_counts_and_warning():
+def test_extract_gives_the_expected_counts():
     events = []
     units = KiriKiriAdapter(SKIP, NAMES).extract(GAME, SimpleNamespace(publish=events.append))
     kinds = Counter(u.kind for u in units)
     assert {k: str(kinds[k]) for k in ("dialogue", "name", "choice", "title")} == {
         k: COUNTS[k] for k in ("dialogue", "name", "choice", "title")
     }
-    warnings = [e for e in events if e.level is ProgressLevel.WARNING]
-    scrambled = int(COUNTS["scrambled"])
-    assert [e.detail for e in warnings] == ([f"{scrambled} .ks"] if scrambled else [])
+    assert not [e for e in events if e.level is ProgressLevel.WARNING]
 
 
 def test_targets_equal_to_sources_write_nothing(tmp_path):
@@ -196,7 +209,7 @@ def _expected(original, file, marked):
     return tree, kinds
 
 
-def test_the_recipe_compiles_into_scratch_only(tmp_path, new_project):
+def _extracted_project(tmp_path, new_project) -> Project:
     project = new_project(engine="kirikiri", root=tmp_path / "project")
     project.save_config(
         project.config.model_copy(
@@ -213,6 +226,46 @@ def test_the_recipe_compiles_into_scratch_only(tmp_path, new_project):
     )
     project = Project.load(project.root)
     extract_text(project, make_engine_adapter(project))
+    return project
+
+
+def test_a_scrambled_script_is_translated_into_a_plain_copy(tmp_path, new_project):
+    project = _extracted_project(tmp_path, new_project)
+    found = scenarios(GAME, game_layout(GAME).archives)
+
+    def scrambled(file: str) -> bool:
+        source = found.get(file)
+        return source is not None and file.lower().endswith(".ks") and xp3.read(
+            GAME / source.archive, source.entry
+        ).startswith(b"\xfe\xfe")
+
+    marked = None
+    for string_file in project.load_string_files():
+        for unit in string_file.units:
+            if marked is None and scrambled(unit.engine_ref.get("file", "")):
+                unit.target = "BOKUCHO TEST"
+                marked = unit
+            else:
+                unit.target = ""
+        project.save_string_file(string_file, f"{string_file.source_file}.json")
+    if marked is None:
+        pytest.skip("the game has no scrambled script holding text")
+    work = tmp_path / "work"
+    work.mkdir()
+    patch = _kirikiri_patch(project, work, NeverCancelled())
+    _rebuilt, (archive,) = compile_recipe(GAME, patch, tmp_path / "root")
+    built = tmp_path / archive.name
+    built.write_bytes(archive.data)
+    file = marked.engine_ref["file"]
+    entries = {entry.name.rsplit("/", 1)[-1]: entry for entry in xp3.entries(built)}
+    assert set(entries) == {file}
+    data = xp3.read(built, entries[file])
+    assert data.startswith(b"\xff\xfe")
+    assert any(p.source == "BOKUCHO TEST" for p in pieces(decode_script(data), file, RULES))
+
+
+def test_the_recipe_compiles_into_scratch_only(tmp_path, new_project):
+    project = _extracted_project(tmp_path, new_project)
     # The first dialogue, name, choice and title, where the game has them.
     marked = {}
     for string_file in project.load_string_files():
@@ -231,7 +284,7 @@ def test_the_recipe_compiles_into_scratch_only(tmp_path, new_project):
     built = tmp_path / archive.name
     built.write_bytes(archive.data)
     entries = {entry.name: entry for entry in xp3.entries(built)}
-    found, _ = scenarios(GAME, game_layout(GAME).archives)
+    found = scenarios(GAME, game_layout(GAME).archives)
     script = marked["dialogue"].engine_ref["file"]
     assert script in entries and set(entries) <= set(found)
     written = []

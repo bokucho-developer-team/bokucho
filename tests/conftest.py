@@ -543,6 +543,34 @@ def kirikiri_startup():
     return _kirikiri_startup
 
 
+def _scramble_unit(unit: int, mode: int) -> int:
+    if mode == 1:
+        return ((unit & 0xAAAA) >> 1) | ((unit & 0x5555) << 1)
+    if unit < 0x20:
+        return unit
+    # Mode 0 undoes itself for ordinary text; a unit that fell below 0x20 would not.
+    scrambled = unit ^ (((unit & 0xFE) << 8) ^ 1)
+    assert scrambled >= 0x20, f"U+{unit:04X} cannot be built in mode 0"
+    return scrambled
+
+
+def _scrambled_script(text: str, mode: int = 1) -> bytes:
+    """``text`` as KiriKiri stores a script it scrambles itself (FE FE, mode, FF FE)."""
+    raw = text.encode("utf-16-le")
+    head = b"\xfe\xfe" + bytes([mode]) + b"\xff\xfe"
+    if mode == 2:
+        packed = zlib.compress(raw)
+        return head + struct.pack("<QQ", len(packed), len(raw)) + packed
+    units = struct.unpack(f"<{len(raw) // 2}H", raw)
+    return head + struct.pack(f"<{len(units)}H", *(_scramble_unit(u, mode) for u in units))
+
+
+@pytest.fixture
+def scrambled_script():
+    """Build a script scrambled the way KiriKiri does it, in mode 0, 1 or 2."""
+    return _scrambled_script
+
+
 def _tjs2(constants):
     """An invented compiled TJS2 script whose DATA chunk holds only ``constants``."""
     pool = struct.pack("<6I", 0, 0, 0, 0, 0, len(constants))
