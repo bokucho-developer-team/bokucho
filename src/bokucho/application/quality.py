@@ -135,7 +135,9 @@ def _script_findings(string_files: list[StringFile]) -> Iterator[Issue]:
                         Finding("script", "script_key", params),
                         severity="warning",
                     )
-            if (file := unit.engine_ref.get("asset")) and _translated(unit):
+            # Only a script literal's "asset" is a file; a Unity unit's names the asset holding it.
+            file = unit.engine_ref.get("asset") if unit.engine_ref.get("kind") == "script" else None
+            if file and _translated(unit):
                 yield Issue.of(
                     string_file.source_file,
                     unit.id,
