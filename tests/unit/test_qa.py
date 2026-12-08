@@ -555,6 +555,16 @@ def test_a_translated_literal_naming_a_game_file_is_warned(tmp_path):
     assert (issue.severity, issue.params["file"]) == ("warning", "Audio/SE/A1 決定.ogg")
 
 
+def test_a_translated_unity_asset_string_names_no_game_file(tmp_path):
+    # A Unity unit's "asset" is the name of the asset holding it, not a file the game loads.
+    unit = TextUnit(
+        id="u1", source="古い手紙", target="舊信", status=Status.MT,
+        engine_ref={"file": "sharedassets0.assets", "kind": "mono_behaviour", "asset": "Letter_1"},
+    )
+    issues = qa_report(_project(tmp_path, [unit]), [StringFile(source_file="a", units=[unit])])
+    assert not [i for i in issues.issues if i.code == "script_asset"]
+
+
 def test_an_ignored_compared_word_with_a_target_ships_it_and_is_warned(tmp_path):
     project = _project(tmp_path, [
         _script("Scripts:a", "Miss", "未命中", status=Status.IGNORED, key=True),
