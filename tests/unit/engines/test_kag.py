@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import struct
+import tracemalloc
+import zlib
+
 import pytest
 
+from bokucho.engines import xp3
 from bokucho.engines.kag import (
     KagRules,
     ScrambledText,
@@ -71,6 +76,15 @@ def test_quotes_brackets_and_escapes():
 def test_a_macro_defined_on_one_line_ends_on_that_line():
     text = '[macro name=jp][if exp="1"][endmacro]\nA\n@macro name=en\nB\n@endmacro\nC\n'
     assert [p.source for p in pieces(text, "a.ks", KagRules())] == ["A", "C"]
+
+
+def test_a_backslash_ending_a_line_is_not_text():
+    # A trailing backslash keeps the engine from breaking the line; a translator must not see it.
+    text = "[macro name=hd]■ [endmacro]\\\nこんにちは\\\nA\\B\n"
+    found = pieces(text, "a.ks", KagRules())
+    assert [p.source for p in found] == ["こんにちは", "A\\B"]
+    sources = {p.id: "X" for p in found}
+    assert rewrite(text, "a.ks", KagRules(), sources) == "[macro name=hd]■ [endmacro]\\\nX\\\nX\n"
 
 
 def test_command_lines_are_tags():
@@ -151,6 +165,88 @@ def test_a_blank_target_leaves_the_line(target):
 def test_scrambled_scripts_are_refused(data):
     with pytest.raises(ScrambledText):
         decode_script(data)
+
+
+@pytest.mark.parametrize("mode", [0, 1, 2])
+def test_a_scrambled_script_reads_as_its_text(scrambled_script, mode):
+    text = "*start\n[name fn=春香]おはよう、Hello!\n"
+    assert decode_script(scrambled_script(text, mode)) == text
+
+
+def test_mode_one_swaps_each_pair_of_bits():
+    # "あ" is U+3042; swapping adjacent bits gives U+3081.
+    assert decode_script(b"\xfe\xfe\x01\xff\xfe" + "め".encode("utf-16-le")) == "あ"
+
+
+def test_mode_zero_leaves_units_below_space_alone():
+    # A line break (U+000A) is below 0x20 and is stored as it is.
+    assert decode_script(b"\xfe\xfe\x00\xff\xfe" + b"\x0a\x00") == "\n"
+
+
+def _resized(data: bytes, compressed: int = 0, uncompressed: int = 0) -> bytes:
+    """A mode-2 script whose size fields are moved by the amounts given."""
+    packed, size = struct.unpack_from("<QQ", data, 5)
+    return data[:5] + struct.pack("<QQ", packed + compressed, size + uncompressed) + data[21:]
+
+
+def _damaged(data: bytes) -> bytes:
+    middle = 21 + (len(data) - 21) // 2
+    return data[:middle] + bytes([data[middle] ^ 0xFF]) + data[middle + 1 :]
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda scrambled: b"\xfe\xfe\x03\xff\xfe" + "あ".encode("utf-16-le"),
+        lambda scrambled: b"\xfe\xfe\x01\xff\xfe\x42",
+        lambda scrambled: b"\xfe\xfe\x01\x00\x00" + scrambled("あ\n", 1)[5:],
+        lambda scrambled: b"\xfe\xfe\x02\xff\xfe\x00",
+        lambda scrambled: _resized(scrambled("あいう\n", 2), uncompressed=1),
+        lambda scrambled: _resized(scrambled("あいう\n", 2), uncompressed=-1),
+        lambda scrambled: _resized(scrambled("あいう\n", 2), compressed=1),
+        lambda scrambled: scrambled("あいう\n", 2) + b"\x00",
+        lambda scrambled: _damaged(scrambled("あいう" * 20 + "\n", 2)),
+        lambda scrambled: scrambled("ok\x07", 1),
+        lambda scrambled: _resized(scrambled("あ\n", 2), uncompressed=2**64 - 1 - 4),
+    ],
+    ids=[
+        "unknown mode", "odd body", "no FF FE after the mode", "mode 2 without sizes",
+        "inflates to fewer", "inflates to more", "compressed size too large",
+        "bytes after the data", "damaged zlib", "control character",
+        "size past any machine",
+    ],
+)
+def test_a_scrambled_script_that_cannot_be_read_is_refused(scrambled_script, build):
+    with pytest.raises(ScrambledText):
+        decode_script(build(scrambled_script))
+
+
+@pytest.mark.parametrize("mode", [0, 1])
+def test_a_large_scrambled_script_is_read_in_little_more_memory_than_its_size(
+    scrambled_script, mode
+):
+    # Holding every code unit as a Python integer took dozens of times the file's size.
+    source = "あいうえお" * (1 << 16) + "\n"
+    data = scrambled_script(source, mode)
+    tracemalloc.start()
+    try:
+        text = decode_script(data)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert text == source
+    assert peak < 8 * len(data)
+
+
+def test_a_compressed_script_larger_than_an_archive_file_is_refused_before_inflating():
+    # A small archive entry could otherwise inflate to many times the memory it took.
+    compressor = zlib.compressobj()
+    spaces = " ".encode("utf-16-le") * (1 << 20)
+    chunks = (xp3.MAX_SIZE // len(spaces)) + 1
+    packed = b"".join(compressor.compress(spaces) for _ in range(chunks)) + compressor.flush()
+    sizes = struct.pack("<QQ", len(packed), chunks * len(spaces))
+    with pytest.raises(ScrambledText, match="larger than"):
+        decode_script(b"\xfe\xfe\x02\xff\xfe" + sizes + packed)
 
 
 @pytest.mark.parametrize(

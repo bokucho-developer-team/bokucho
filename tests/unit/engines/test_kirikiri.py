@@ -494,37 +494,70 @@ def test_inject_writes_every_column_of_only_the_changed_scn(
     assert [c[1] for c in root["scenes"][0]["texts"][0][1]] == ["早安"] * 3
 
 
-def test_scrambled_ks_beside_a_scn_are_skipped_with_one_warning(
-    tmp_path, kirikiri_game, psb_file, scn_tree
+def test_scrambled_ks_beside_a_scn_are_read(
+    tmp_path, kirikiri_game, psb_file, scn_tree, scrambled_script
 ):
     game = _scn_game(tmp_path, kirikiri_game, {
         "a.txt.scn": psb_file(scn_tree((None, ("あ", "A", "啊")))),
-        "x.ks": b"\xfe\xfe\x01x",
-        "y.ks": b"\xfe\xfe\x01y",
+        "x.ks": scrambled_script("おはよう\n"),
     })
     events = _Events()
     units = KiriKiriAdapter().extract(game, events)
-    assert {u.engine_ref["file"] for u in units} == {"a.txt.scn"}
-    (warning,) = [e for e in events if e.level is ProgressLevel.WARNING]
-    assert (warning.message_key, warning.detail) == ("engine.extract.scrambled.skipped", "2 .ks")
+    assert {u.engine_ref["file"] for u in units} == {"a.txt.scn", "x.ks"}
+    assert not [e for e in events if e.level is ProgressLevel.WARNING]
 
 
-def test_every_copy_of_a_script_left_out_beside_a_listed_one_is_listed_too(
-    tmp_path, kirikiri_game, psb_file, scn_tree
+def test_an_unreadable_ks_beside_a_scn_is_category_3(tmp_path, kirikiri_game, psb_file, scn_tree):
+    game = _scn_game(tmp_path, kirikiri_game, {
+        "a.txt.scn": psb_file(scn_tree((None, ("あ", "A", "啊")))),
+        "x.ks": b"\xfe\xfe\x03\xff\xfe",
+    })
+    with pytest.raises(UnsupportedCategory, match="x.ks") as caught:
+        KiriKiriAdapter().extract(game)
+    assert caught.value.category == 3
+
+
+def test_a_game_of_scrambled_ks_alone_is_translated(tmp_path, kirikiri_game, scrambled_script):
+    game = kirikiri_game(tmp_path / "g", {}, files={"a.ks": scrambled_script("おはよう\n")})
+    (unit,) = KiriKiriAdapter().extract(game)
+    assert unit.source == "おはよう"
+    unit.target = "早安"
+    KiriKiriAdapter().inject([unit], game, tmp_path / "out")
+    assert (tmp_path / "out" / "a.ks").read_bytes() == encode_script("早安\n")
+
+
+def test_a_scrambled_startup_that_names_archives_decides_the_layout(
+    tmp_path, kirikiri_game, scrambled_script
 ):
-    # Without patch.xp3 and patch2.xp3 the patcher would take the readable a.ks and b.ks
-    # for the copies the game reads, and could write them over the scrambled ones.
+    startup = "useArchiveIfExists('story.xp3');\nuseArchiveIfExists('patch.xp3');\n"
+    game = kirikiri_game(
+        tmp_path / "g", {"a.ks": "あ\n"},
+        files={"system/Initialize.tjs": scrambled_script(startup)},
+        extra={"story.xp3": {"b.ks": encode_script("い\n")}},
+    )
+    layout = game_layout(game)
+    assert (layout.archives, layout.slots) == (("data.xp3", "story.xp3"), "single")
+
+
+def test_every_archive_holding_a_copy_of_a_script_is_listed(
+    tmp_path, kirikiri_game, psb_file, scn_tree, scrambled_script
+):
+    # The patcher reads these archives alone; one holding any copy of a script it rebuilds
+    # must be among them, or it could take an older copy for the one the game reads.
     game = _scn_game(
         tmp_path, kirikiri_game,
         {"a.txt.scn": psb_file(scn_tree((None, ("あ", "A", "啊"))))}, {"a.ks": "古い\n"},
         extra={
-            "patch.xp3": {"a.ks": b"\xfe\xfe\x01x", "b.ks": encode_script("古い\n")},
-            "patch2.xp3": {"b.ks": b"\xfe\xfe\x01y"},
-            "patch3.xp3": {"x.ks": b"\xfe\xfe\x01z", "v.ogg": b"OggS"},
+            "patch.xp3": {"a.ks": scrambled_script("新しい\n"), "b.ks": encode_script("古い\n")},
+            "patch2.xp3": {"b.ks": scrambled_script("新しい\n")},
+            "patch3.xp3": {"x.ks": scrambled_script("ほか\n"), "v.ogg": b"OggS"},
+            "patch4.xp3": {"v2.ogg": b"OggS"},
         },
     )
     archives = game_layout(game).archives
-    assert scenario_archives(game, archives) == ["data.xp3", "patch.xp3", "patch2.xp3"]
+    assert scenario_archives(game, archives) == [
+        "data.xp3", "patch.xp3", "patch2.xp3", "patch3.xp3"
+    ]
 
 
 def test_a_cancelled_scan_for_the_release_stops_before_reading_the_scripts(

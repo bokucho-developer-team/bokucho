@@ -176,7 +176,8 @@ def _constants(data: bytes) -> list[str] | None:
 
 def _startup(folder: Path, data: str) -> tuple[list[str], bool, bool]:
     """The archives the startup script names, whether it runs the patch loop, and whether
-    it was compiled. A scrambled script is skipped, and so is a compiled one naming no
+    it was compiled. A script that cannot be read (scrambled in a way Bokucho does not know,
+    or not text) is skipped, and so is a compiled one naming no
     archive, though the startup still counts as compiled when no other script names one."""
     scripts = sorted(
         (entry for entry in _entries(folder, data) if entry.name.lower().endswith(".tjs")),
@@ -349,29 +350,14 @@ def _is_scene(base: str) -> bool:
 
 def scenarios(
     folder: Path, archives: Sequence[str], token: CancellationToken = _NEVER_CANCELLED
-) -> tuple[dict[str, ScriptSource], int]:
-    """The scripts the adapter reads, and how many scrambled ``.ks`` it left out.
-
-    Beside ``.scn`` scenarios a scrambled ``.ks`` is left out (a later version reads them);
-    in a game of ``.ks`` alone it is category 3.
-    """
+) -> dict[str, ScriptSource]:
+    """The scripts the adapter reads; a ``.ks`` that cannot be read is category 3."""
     found = scripts(folder, archives, token)
-    any_scene = any(map(_is_scene, found))
-    kept: dict[str, ScriptSource] = {}
-    skipped = 0
     for base, source in found.items():
         if not _is_scene(base):
             token.raise_if_cancelled()
-            try:
-                kag.decode_script(_read(folder, *source))
-            except kag.ScrambledText as error:
-                if not any_scene:
-                    where = f"{source.archive}: {source.entry.name}"
-                    raise UnsupportedCategory(3, where) from error
-                skipped += 1
-                continue
-        kept[base] = source
-    return kept, skipped
+            _text(folder, *source)
+    return found
 
 
 def scenario_archives(
@@ -379,23 +365,15 @@ def scenario_archives(
 ) -> list[str]:
     """The archives, in load order, holding any copy of a scenario the adapter reads.
 
-    The patcher reads these alone, so a script left out that has a copy among them has every
-    archive holding it listed too: the patcher then finds the copy the game reads, and
-    leaves it out as well.
+    The patcher reads these alone, so every copy of a script it rebuilds is among them and
+    it finds the copy the game reads.
     """
     held: dict[str, set[str]] = {}
     for archive in archives:
         token.raise_if_cancelled()
         held[archive] = {e.name.rsplit("/", 1)[-1].casefold() for e in _entries(folder, archive)}
-    names = {base.casefold() for base in scenarios(folder, archives, token)[0]}
-    left_out = {base.casefold() for base in scripts(folder, archives, token)} - names
-    while True:
-        listed = [archive for archive in archives if held[archive] & names]
-        more = {base for base in left_out if any(base in held[a] for a in listed)}
-        if not more:
-            return listed
-        names |= more
-        left_out -= more
+    names = {base.casefold() for base in scenarios(folder, archives, token)}
+    return [archive for archive in archives if held[archive] & names]
 
 
 def _scene(folder: Path, archive: str, entry: xp3.Entry, data: bytes | None = None) -> psb.Psb:
@@ -586,21 +564,10 @@ class KiriKiriAdapter(EngineAdapter):
     ) -> list[TextUnit]:
         folder = game_folder(game_path)
         archives = self._archives(folder)
-        found, skipped = scenarios(folder, archives, token)
+        found = scenarios(folder, archives, token)
         if not found:
             raise InvalidProject(f"{folder}: the game's archives hold no .ks or .scn scenarios.")
         _check_images(folder, archives[0])
-        if skipped:
-            sink.publish(
-                ProgressEvent(
-                    "engine.extract",
-                    0,
-                    None,
-                    "engine.extract.scrambled.skipped",
-                    level=ProgressLevel.WARNING,
-                    detail=f"{skipped} .ks",
-                )
-            )
         lines: list[TextUnit] = []
         names: dict[str, TextUnit] = {}
         titles: dict[str, TextUnit] = {}
@@ -658,7 +625,7 @@ class KiriKiriAdapter(EngineAdapter):
         token: CancellationToken = _NEVER_CANCELLED,
     ) -> None:
         folder = game_folder(game_path)
-        found, _ = scenarios(folder, self._archives(folder), token)
+        found = scenarios(folder, self._archives(folder), token)
         targets = {unit.id: unit.target for unit in units if unit.target.strip()}
         edits = [u for u in units if u.target.strip() and u.target != u.source]
         files = {u.engine_ref.get("file") for u in edits}

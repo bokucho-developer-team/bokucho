@@ -211,7 +211,7 @@ def test_a_scn_game_checks_only_the_archives_holding_what_it_reads(
 ):
     game = kirikiri_game(
         tmp_path / "game", {},
-        files={"system/Initialize.tjs": tjs2_script(LOOP), "x.ks": b"\xfe\xfe\x01x"},
+        files={"system/Initialize.tjs": tjs2_script(LOOP)},
         extra={"story.xp3": {"a.txt.scn": psb_file(scn_tree((None, ("あ", "A", "啊"))))},
                "voice.xp3": {"v.ogg": b"OggS"}},
     )
@@ -227,25 +227,34 @@ def test_a_scn_game_checks_only_the_archives_holding_what_it_reads(
     assert (meta["archives"], meta["slots"]) == (["story.xp3"], "loop")
 
 
-def test_a_scrambled_script_over_a_readable_copy_is_checked_and_left_as_it_is(
-    tmp_path, new_project, kirikiri_game, psb_file, scn_tree
+def test_a_scrambled_copy_the_game_reads_is_the_one_translated(
+    tmp_path, new_project, kirikiri_game, psb_file, scn_tree, scrambled_script
 ):
     # Replaying against data.xp3 alone, the patcher would take its readable a.ks for the
-    # script the game reads, and write the translated name into that older copy.
+    # script the game reads, and rebuild the patch from that older copy.
     game = kirikiri_game(
         tmp_path / "game", {"a.ks": "[name fn=春香]\nおはよう\n"},
         files={"s.txt.scn": psb_file(scn_tree(("春香", ("あ", "A", "啊"))))},
-        extra={"patch.xp3": {"a.ks": b"\xfe\xfe\x01x"}},
+        extra={"patch.xp3": {"a.ks": scrambled_script("[name fn=春香]\nこんにちは\n")}},
     )
     project = _project(tmp_path, new_project, game)
-    _translate(project, {"name:春香": "小春"})
+    lines = [
+        unit.id
+        for string_file in project.load_string_files()
+        for unit in string_file.units
+        if unit.source == "こんにちは"
+    ]
+    assert len(lines) == 1
+    _translate(project, {lines[0]: "午安"})
     stub = tmp_path / "stub.exe"
     stub.write_bytes(b"MZ patcher")
     patch = read_patch(_release(project, stub).executable.read_bytes())
     assert [f.name for f in patch.files] == ["data.xp3", "patch.xp3"]
     _rebuilt, (added,) = compile_recipe(game, patch, tmp_path / "scratch")
     (tmp_path / "added.xp3").write_bytes(added.data)
-    assert [e.name for e in xp3.entries(tmp_path / "added.xp3")] == ["s.txt.scn"]
+    (entry,) = xp3.entries(tmp_path / "added.xp3")
+    assert entry.name == "a.ks"
+    assert decode_script(xp3.read(tmp_path / "added.xp3", entry)) == "[name fn=春香]\n午安\n"
 
 
 def test_a_cancel_while_hashing_stops_before_the_next_archive(kirikiri_project, monkeypatch):

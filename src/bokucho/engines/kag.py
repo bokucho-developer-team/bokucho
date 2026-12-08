@@ -7,16 +7,27 @@ ending; ``rewrite`` re-runs ``pieces`` so extract and inject cannot disagree on 
 from __future__ import annotations
 
 import re
+import struct
+import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
+
+from bokucho.engines import xp3
 
 NAME_PREFIX = "name:"
 _SPACE = " \t"
 _BOM_UTF16 = b"\xff\xfe"
 _BOM_UTF8 = b"\xef\xbb\xbf"
-# KiriKiri's own text scrambling starts a file with FE FE and a mode byte.
+# KiriKiri's own text scrambling starts a file with FE FE, a mode byte (0, 1 or 2) and the
+# FF FE of the UTF-16 text it holds (krkrz base/TextStream.cpp).
 _SCRAMBLED = b"\xfe\xfe"
+_SCRAMBLED_HEAD = len(_SCRAMBLED) + 1 + len(_BOM_UTF16)
+_SIZES = struct.Struct("<QQ")
+# Mode 1 swaps each pair of adjacent bits of a code unit, which never crosses a byte.
+_SWAP_BIT_PAIRS = bytes(((b & 0xAA) >> 1) | ((b & 0x55) << 1) for b in range(256))
+# Mode 0 code units held as integers at once, so a large script stays near its own size.
+_CHUNK = 1 << 12
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 LINE_BREAK = re.compile(r"\r\n|[\n\r\v\f\x1c-\x1e\x85  ]")
 # What a KAG line means when it starts (after spaces) with one of these.
@@ -232,7 +243,8 @@ class _Reader:
             return
         run: tuple[int, int] | None = None
         i = lead
-        while i < len(body):
+        end = len(body) - body.endswith("\\")  # a trailing backslash stops the line break
+        while i < end:
             if body.startswith("[[", i):
                 width = 2
             elif body[i] == "[":
@@ -347,10 +359,55 @@ def rewrite(text: str, file: str, rules: KagRules, targets: Mapping[str, str]) -
     return "".join(body + ending for body, ending in lines)
 
 
+def _inflated(body: bytes) -> bytes:
+    """Mode 2: the zlib data after its two sizes, inflated to exactly what they declare."""
+    if len(body) < _SIZES.size:
+        raise ScrambledText("The compressed script is cut short.")
+    packed, size = _SIZES.unpack_from(body)
+    if len(body) != _SIZES.size + packed:
+        raise ScrambledText("The compressed script does not hold the size it declares.")
+    if size > xp3.MAX_SIZE:
+        # Checked before inflating: a small entry can inflate to many times its size.
+        raise ScrambledText(f"The compressed script is larger than {xp3.MAX_SIZE >> 20} MiB.")
+    inflater = zlib.decompressobj()
+    try:
+        # One byte past the declared size is enough to tell a lying header, and no more.
+        plain = inflater.decompress(body[_SIZES.size :], size + 1)
+    except zlib.error as error:
+        raise ScrambledText(f"The compressed script is damaged: {error}") from error
+    if len(plain) != size or not inflater.eof or inflater.unused_data:
+        raise ScrambledText("The compressed script does not inflate to the size it declares.")
+    return plain
+
+
+def _descramble(data: bytes) -> bytes:
+    """A script KiriKiri scrambled (FE FE), as plain UTF-16LE with a BOM."""
+    mode = data[len(_SCRAMBLED)] if len(data) > len(_SCRAMBLED) else None
+    if mode not in (0, 1, 2):
+        raise ScrambledText(f"The script is scrambled in mode {mode}, which KiriKiri never writes.")
+    if data[len(_SCRAMBLED) + 1 : _SCRAMBLED_HEAD] != _BOM_UTF16:
+        raise ScrambledText("The scrambled script has no FF FE after its mode.")
+    body = data[_SCRAMBLED_HEAD:]
+    if mode == 2:
+        return _BOM_UTF16 + _inflated(body)
+    if len(body) % 2:
+        raise ScrambledText("The scrambled script ends half way through a character.")
+    if mode == 1:
+        return _BOM_UTF16 + body.translate(_SWAP_BIT_PAIRS)
+    plain = bytearray(_BOM_UTF16)
+    for start in range(0, len(body), 2 * _CHUNK):
+        units = struct.unpack_from(f"<{min(_CHUNK, (len(body) - start) // 2)}H", body, start)
+        plain += struct.pack(
+            f"<{len(units)}H", *(u ^ (((u & 0xFE) << 8) ^ 1) if u >= 0x20 else u for u in units)
+        )
+    return bytes(plain)
+
+
 def decode_script(data: bytes) -> str:
-    """A script's text: UTF-16LE or UTF-8 with a BOM, else UTF-8, else CP932."""
+    """A script's text: scrambled by KiriKiri (FE FE), UTF-16LE or UTF-8 with a BOM, else
+    UTF-8, else CP932."""
     if data.startswith(_SCRAMBLED):
-        raise ScrambledText("The script is scrambled (it starts with FE FE).")
+        data = _descramble(data)
     try:
         if data.startswith(_BOM_UTF16):
             text = data[len(_BOM_UTF16) :].decode("utf-16-le")

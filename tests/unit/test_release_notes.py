@@ -67,10 +67,10 @@ def test_notes_list_added_and_fixed_work_since_the_previous_tag_by_area(release,
         "+ Export the glossary as CSV\n"
         "\n"
         "Images\n"
-        "* [ocr] Batch the detector across pictures\n"
+        "* [ocr] 1 fix\n"
         "\n"
         "GUI\n"
-        "* [web] Keep the queue scrolled to the line under review (#12)\n"
+        "* [web] 1 fix\n"
         "\n"
     )
 
@@ -88,7 +88,32 @@ def test_a_squashed_commit_gives_the_subjects_its_body_lists(release, repository
         "+ [images] Letter vertical text\n"
         "\n"
         "GUI\n"
-        "* [web] Count a conversion before it runs\n"
+        "* [web] 1 fix\n"
+        "\n"
+    )
+
+
+def test_fixes_are_counted_in_one_line_per_area(release):
+    # Every fix listed one by one made a release's notes too long to read.
+    notes = release.release_notes(
+        [
+            "fix(kirikiri): refuse a damaged record",
+            "feat(kirikiri): read scrambled scripts",
+            "perf(kirikiri): read archives faster",
+            "fix(unity): skip library strings",
+            "fix: keep drafts",
+            "fix: save keys",
+        ]
+    )
+
+    assert notes == (
+        "Core\n"
+        "* 2 fixes\n"
+        "\n"
+        "Engines\n"
+        "+ [kirikiri] Read scrambled scripts\n"
+        "* [kirikiri] 2 fixes\n"
+        "* [unity] 1 fix\n"
         "\n"
     )
 
