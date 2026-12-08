@@ -19,6 +19,7 @@ from bokucho.application.assets import (
     render_images,
     typeset_font,
 )
+from bokucho.application.contracts import ProgressEvent, ProgressLevel
 from bokucho.application.errors import AppError
 from bokucho.application.fonts import patch_game_font
 from bokucho.application.glossary import list_glossary_entries, upsert_glossary
@@ -203,6 +204,14 @@ def _warn(message: str) -> None:
     typer.secho(message, fg=typer.colors.YELLOW, err=True)
 
 
+class _Warnings:
+    """Shows the problems an engine reports as it reads, such as a file it could not read."""
+
+    def publish(self, event: ProgressEvent) -> None:
+        if event.level is not ProgressLevel.INFO and event.detail:
+            _warn(event.detail)
+
+
 @app.command()
 def detect(
     path: Path = typer.Argument(..., help="Unpacked game directory to inspect."),
@@ -252,7 +261,7 @@ def extract(
     """[Phase 1] Extract game text into the neutral format (strings/*.json)."""
     project = Project.load(project_dir)
     try:
-        result = extract_text(project, make_engine_adapter(project))
+        result = extract_text(project, make_engine_adapter(project), _Warnings())
     except AppError as exc:
         _exit_app_error(exc)
     except RuntimeError as exc:
