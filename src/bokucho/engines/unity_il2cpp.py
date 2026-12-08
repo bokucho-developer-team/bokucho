@@ -12,7 +12,8 @@ import struct
 METADATA = "il2cpp_data/Metadata/global-metadata.dat"
 _SANITY = 0xFAB11BAF
 #: Unity 2018.3 (24) through Unity 6 (39); 35 dropped the stored lengths, 38 added section counts.
-_VERSIONS = range(24, 40)
+#: Unity 6000.5 numbers its metadata 107 and keeps the layout of 38.
+_VERSIONS = (*range(24, 40), 107)
 
 
 def metadata_string_literals(metadata: bytes) -> list[str]:
@@ -26,7 +27,7 @@ def metadata_string_literals(metadata: bytes) -> list[str]:
         if version not in _VERSIONS:
             raise ValueError(
                 f"IL2CPP metadata version {version} is not supported "
-                f"({_VERSIONS.start} to {_VERSIONS.stop - 1} are)"
+                "(24 to 39 and 107 are)"
             )
         section = 12 if version >= 38 else 8
         table, table_size = struct.unpack_from("<ii", metadata, 8)
@@ -41,7 +42,9 @@ def metadata_string_literals(metadata: bytes) -> list[str]:
             spans = [(start, start + length) for length, start in pairs]
         else:
             starts = [start for (start,) in struct.iter_unpack("<I", entries)]
-            spans = list(zip(starts, [*starts[1:], data_size], strict=True))
+            # 107 ends the table with the end of the data; earlier versions leave it implied.
+            ends = starts[1:] if version >= 107 else [*starts[1:], data_size]
+            spans = list(zip(starts, ends, strict=False))
     except struct.error as exc:
         raise ValueError(f"not readable IL2CPP metadata: {exc}") from exc
     blob = metadata[data : data + data_size]

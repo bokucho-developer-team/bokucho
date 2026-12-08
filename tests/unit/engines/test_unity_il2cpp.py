@@ -21,8 +21,13 @@ def metadata(literals: list[str], version: int = 31, *, sanity: int = 0xFAB11BAF
     else:
         table = b"".join(struct.pack("<I", start) for start in starts)
     data = b"".join(encoded)
+    entries = len(literals)
+    if version >= 107:
+        # Unity 6000.5 ends the table with one more entry: where the string data ends.
+        table += struct.pack("<I", len(data))
+        entries += 1
     header_size = 256
-    sections = [(header_size, len(table), len(literals)), (header_size + len(table), len(data), 0)]
+    sections = [(header_size, len(table), entries), (header_size + len(table), len(data), 0)]
     header = struct.pack("<Ii", sanity, version)
     for offset, size, count in sections:
         header += struct.pack("<iii", offset, size, count) if version >= 38 else struct.pack(
@@ -40,7 +45,7 @@ def test_reads_every_literal_in_order_with_stored_lengths(version):
     assert metadata_string_literals(metadata(SAMPLES, version)) == SAMPLES
 
 
-@pytest.mark.parametrize("version", [35, 38, 39])
+@pytest.mark.parametrize("version", [35, 38, 39, 107])
 def test_reads_every_literal_in_order_when_lengths_follow_from_the_next_entry(version):
     assert metadata_string_literals(metadata(SAMPLES, version)) == SAMPLES
 
@@ -49,12 +54,16 @@ def test_reads_an_empty_table():
     assert metadata_string_literals(metadata([])) == []
 
 
+def test_reads_an_empty_table_of_unity_6000_5():
+    assert metadata_string_literals(metadata([], 107)) == []
+
+
 def test_refuses_a_file_without_the_metadata_signature():
     with pytest.raises(ValueError, match="encrypted"):
         metadata_string_literals(metadata(SAMPLES, sanity=0x12345678))
 
 
-@pytest.mark.parametrize("version", [16, 23, 40])
+@pytest.mark.parametrize("version", [16, 23, 40, 106, 108])
 def test_refuses_an_unsupported_version_by_number(version):
     with pytest.raises(ValueError, match=f"version {version}"):
         metadata_string_literals(metadata(SAMPLES, version))
