@@ -606,7 +606,7 @@ class RpgMakerAdapter(EngineAdapter):
                         try:
                             found = [
                                 _slot_unit(PLUGIN_TEXT, slot)
-                                for slot in plugin_text(layout.data_dir, problems.append)
+                                for slot in plugin_text(layout.data_dir, on_error=problems.append)
                             ]
                         except (ValueError, OSError) as exc:
                             unreadable(index, str(exc))

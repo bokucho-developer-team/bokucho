@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -13,7 +12,6 @@ from typing import Any
 from bokucho.engines.rpgmaker import RpgMakerWriteError, Slot
 from bokucho.engines.rpgmaker_language import _ParameterSlot, load_registry
 
-_log = logging.getLogger(__name__)
 PLUGIN_TEXT = "PluginText"
 _TEXT_TABLES = {"UskMiraTerms": "TERMS", "UskMiraStatusEX": "TEXT_ACTION_STATE"}
 _LITERAL = re.compile(r'^\s*(\w+)\s*:\s*("(?:[^"\\]|\\.)*")\s*,?\s*(?://.*)?$', re.M)
@@ -47,16 +45,15 @@ def _rows(text: str) -> Iterator[list[str]]:
         raise ValueError("Unterminated plugin CSV field")
 
 
-def _messages(
-    data: Path, name: str, params: dict, warn: Callable[[str], None]
-) -> Iterator[Slot]:
+def _message_cells(
+    data: Path, name: str, params: dict, on_error: Callable[[str], None] | None
+) -> Iterator[tuple[str, str]]:
     tips = name == "UskCsvLoader"
     paths = _array(params.get("csvFiles" if tips else "Csv File Path", ""))
     column = 1 if tips else max(1, int(params.get("Default Reference Column Index") or 1))
     encoding = "utf-8" if tips else params.get("Csv File Encode", "utf-8").lower()
     if encoding not in {"utf-8", "utf8", "shift_jis", "shift-jis"}:
         raise ValueError(f"Unsupported CSV encoding: {encoding}")
-    messages: dict[str, str] = {}
     for path in paths:
         file = data / (path + ".csv" if tips else path)
         try:
@@ -65,14 +62,24 @@ def _messages(
             text = file.read_text(encoding="utf-8-sig" if encoding.startswith("utf") else "cp932")
             rows = list(_rows(text))
         except (OSError, ValueError) as exc:
-            warn(f"{name}: {file.name}: {exc}")
+            if on_error is None:
+                raise
+            on_error(f"{name} ({path}): {exc}")
             continue
-        # Both loaders replace a key's entire message on each later assignment.
         for row in rows:
             key = row[0].strip() if tips else row[0]
-            if len(row) >= 2 and _ID.fullmatch(key):
-                messages[key] = row[column] if column < len(row) and row[column] else row[1]
-    for key, cell in messages.items():
+            if len(row) < 2 or not _ID.fullmatch(key):
+                continue
+            yield key, row[column] if column < len(row) and row[column] else row[1]
+
+
+def _messages(
+    data: Path, name: str, params: dict, on_error: Callable[[str], None] | None
+) -> Iterator[Slot]:
+    tips = name == "UskCsvLoader"
+    # Both loaders replace the whole message on each later assignment to a key.
+    cells = dict(_message_cells(data, name, params, on_error))
+    for key, cell in cells.items():
         lines = (cell.strip() if tips else cell).split("\n")
         script = False
         for i, line in enumerate(lines):
@@ -187,7 +194,10 @@ def _parameters(name: str, params: dict) -> Iterator[Slot]:
                 )
 
 
-def plugin_text(data: Path, warn: Callable[[str], None] = _log.warning) -> Iterator[Slot]:
+def plugin_text(
+    data: Path, *, on_error: Callable[[str], None] | None = None
+) -> Iterator[Slot]:
+    """Read enabled plugin text; extraction may report and skip unreadable sources."""
     for plugin in load_registry(data.parent / "js" / "plugins.js")[1]:
         if plugin.get("status") is not True:
             continue
@@ -197,13 +207,15 @@ def plugin_text(data: Path, warn: Callable[[str], None] = _log.warning) -> Itera
             if name in _TEXT_TABLES:
                 yield from _terms(data, name)
             elif name in {"ExternMessage", "UskCsvLoader"}:
-                yield from _messages(data, name, params, warn)
+                yield from _messages(data, name, params, on_error)
             elif name in {
-                "CustomizeConfigItem", "Mano_InputConfig", "TextScriptBase", "ExtraWindow"
+                "CustomizeConfigItem", "Mano_InputConfig", "TextScriptBase", "ExtraWindow",
             }:
                 yield from _parameters(name, params)
         except (OSError, ValueError) as exc:
-            warn(f"{name}: {exc}")
+            if on_error is None:
+                raise
+            on_error(f"{name}: {exc}")
 
 
 def plugin_script(data: Path, targets: dict[str, tuple[str, str]]) -> str:

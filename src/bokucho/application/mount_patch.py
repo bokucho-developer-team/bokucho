@@ -47,13 +47,12 @@ def write_rpgmaker_mount(project: Project, destination: Path) -> bool:
     mounted = _mounted_units(project)
     extra = ""
     if PLUGIN_TEXT in mounted:
-        targets = {
-            address: (unit.source, unit.target)
-            for address, unit in mounted.pop(PLUGIN_TEXT).items()
-        }
         try:
-            extra = plugin_script(layout.data_dir, targets)
-        except RpgMakerWriteError as exc:
+            extra = plugin_script(layout.data_dir, {
+                address: (unit.source, unit.target)
+                for address, unit in mounted.pop(PLUGIN_TEXT).items()
+            })
+        except (RpgMakerWriteError, OSError, ValueError) as exc:
             raise InvalidProject(str(exc)) from exc
     for stem, units in sorted(mounted.items()):
         source = layout.data_dir / f"{stem}.json"

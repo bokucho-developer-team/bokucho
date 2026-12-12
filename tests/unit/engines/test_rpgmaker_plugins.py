@@ -6,10 +6,12 @@ from zipfile import ZipFile
 
 import pytest
 
+from bokucho.application.contracts import ProgressLevel
 from bokucho.application.errors import InvalidProject
 from bokucho.application.projects import CreateProjectRequest, create_project, extract_text
 from bokucho.application.release import build_patch
 from bokucho.engines.rpgmaker import RpgMakerAdapter, RpgMakerWriteError
+from bokucho.engines.rpgmaker_language import dump_registry, load_registry
 from bokucho.model import Status
 from bokucho.patcher.mount import install_mount, restore_mount
 from bokucho.patcher.payload import read_patch
@@ -91,8 +93,7 @@ def test_plugin_display_text_round_trips_without_sending_scripts(game, tmp_path)
     ).replace("\\n", "\n")
 
 
-@pytest.fixture
-def project(game, tmp_path):
+def _project(game, tmp_path):
     project = create_project(CreateProjectRequest(
         tmp_path / "project", "demo", "ja", "zh-tw", "rpgmaker-mz"
     ))
@@ -101,7 +102,95 @@ def project(game, tmp_path):
     return Project.load(project.root)
 
 
-def test_reextract_publish_install_restore(game, tmp_path, project):
+def _csv_files(game, name, *paths):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    loader = next(p for p in payload[1] if p["name"] == name)
+    if name == "UskCsvLoader":
+        loader["parameters"]["csvFiles"] = json.dumps(paths)
+    else:
+        loader["parameters"]["Csv File Path"] = json.dumps([p + ".csv" for p in paths])
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+
+
+@pytest.mark.parametrize("loader", ["UskCsvLoader", "ExternMessage"])
+def test_duplicate_keys_use_last_complete_entry(game, tmp_path, loader):
+    _csv_files(game, loader, "unique/first", "unique/second")
+    (game / "data/unique/first.csv").write_text(
+        'shared,"First\nShadowed extra line"\nonly,Unique\n', encoding="utf-8"
+    )
+    key = " shared " if loader == "UskCsvLoader" else "shared"
+    (game / "data/unique/second.csv").write_text(f"shared,Old\n{key},Second\n", encoding="utf-8")
+    adapter = RpgMakerAdapter()
+    units = [u for u in adapter.extract(game) if u.context.tags[:1] == [loader]]
+    assert sorted((u.engine_ref["address"], u.source) for u in units) == [
+        (f"{loader}:only:0", "Unique"),
+        (f"{loader}:shared:0", "Second"),
+    ]
+    next(u for u in units if u.source == "Second").target = "Translated"
+    adapter.inject(units, game, tmp_path / "out")
+    registry = (tmp_path / "out/js/plugins.js").read_text(encoding="utf-8")
+    assert '["shared", 0, "Second", "Translated"]' in registry
+
+
+@pytest.mark.parametrize("broken", [None, 'broken,"unterminated'])
+def test_reextract_keeps_translations_from_other_csv_files(game, tmp_path, broken):
+    project = _project(game, tmp_path)
+    adapter = RpgMakerAdapter()
+    _csv_files(game, "UskCsvLoader", "unique/tips", "unique/bad", "unique/last")
+    bad = game / "data/unique/bad.csv"
+    bad.write_text("bad,Bad\n", encoding="utf-8")
+    (game / "data/unique/last.csv").write_text("last,Last\n", encoding="utf-8")
+    extract_text(project, adapter)
+    file = next(f for f in project.load_string_files() if f.source_file == "PluginText")
+    translations = {r"\C[2]案内": r"\C[2]指南", "Last": "最後", "つづき": "繼續"}
+    for unit in file.units:
+        if unit.source in translations:
+            unit.target = translations[unit.source]
+            unit.status = Status.MT
+    project.save_string_file(file, file.source_file + ".json")
+
+    if broken is None:
+        bad.unlink()
+    else:
+        bad.write_text("bad,Bad\n" + broken, encoding="utf-8")
+    events = []
+
+    class Sink:
+        publish = staticmethod(events.append)
+
+    assert extract_text(project, adapter, sink=Sink()).gone == 1
+    assert any(
+        event.level is ProgressLevel.WARNING and "unique/bad" in event.detail for event in events
+    )
+    file = next(f for f in project.load_string_files() if f.source_file == "PluginText")
+    assert {u.source: u.target for u in file.units if u.target and not u.missing} == translations
+
+
+@pytest.mark.parametrize("broken, cause", [(None, FileNotFoundError), ('op,"bad', ValueError)])
+def test_publish_reports_unreadable_csv_as_invalid_project(game, tmp_path, broken, cause):
+    project = _project(game, tmp_path)
+    extract_text(project, RpgMakerAdapter())
+    file = next(f for f in project.load_string_files() if f.source_file == "PluginText")
+    unit = next(u for u in file.units if u.source == "受付")
+    unit.target = "Reception"
+    unit.status = Status.MT
+    project.save_string_file(file, file.source_file + ".json")
+    csv = game / "data/unique/events.csv"
+    if broken is None:
+        csv.unlink()
+    else:
+        csv.write_text(broken, encoding="utf-8")
+    stub = tmp_path / "stub.exe"
+    stub.write_bytes(b"MZ")
+    with pytest.raises(InvalidProject) as caught:
+        build_patch(project, stub=stub)
+    assert isinstance(caught.value.__cause__, cause)
+    assert str(caught.value) == str(caught.value.__cause__)
+
+
+def test_reextract_publish_install_restore(game, tmp_path):
+    project = _project(game, tmp_path)
     adapter = RpgMakerAdapter()
     extract_text(project, adapter)
     for file in project.load_string_files():
@@ -127,74 +216,6 @@ def test_reextract_publish_install_restore(game, tmp_path, project):
     assert registry.read_bytes() == before
     assert not (game / "js/plugins/Bokucho.js").exists()
     (game / "data/unique/events.csv").write_text("op,new\n")
-    with pytest.raises(InvalidProject, match="Missing plugin text: ExternMessage:op:6") as error:
+    with pytest.raises(InvalidProject, match="Missing plugin text: ExternMessage:op:6") as caught:
         build_patch(project, stub=stub)
-    assert isinstance(error.value.__cause__, RpgMakerWriteError)
-
-
-def _set_csv_files(game, name, *paths):
-    registry = game / "js/plugins.js"
-    plugins = json.loads(registry.read_text().removeprefix("var $plugins = ").removesuffix(";"))
-    loader = next(p for p in plugins if p["name"] == name)
-    if name == "UskCsvLoader":
-        loader["parameters"]["csvFiles"] = json.dumps(paths)
-    else:
-        loader["parameters"]["Csv File Path"] = json.dumps([path + ".csv" for path in paths])
-    registry.write_text("var $plugins = " + json.dumps(plugins) + ";")
-
-
-@pytest.mark.parametrize("loader", ["UskCsvLoader", "ExternMessage"])
-def test_duplicate_keys_replace_the_entire_previous_message(game, tmp_path, loader):
-    _set_csv_files(game, loader, "unique/first", "unique/more")
-    (game / "data/unique/first.csv").write_text('help,"First\nOld line"\nkeep,Other\n')
-    (game / "data/unique/more.csv").write_text("help,Second\nhelp,Final\n")
-    adapter = RpgMakerAdapter()
-    units = [u for u in adapter.extract(game) if loader in u.context.tags]
-    assert sorted((u.id, u.source) for u in units) == [
-        (f"PluginText:{loader}:help:0", "Final"),
-        (f"PluginText:{loader}:keep:0", "Other"),
-    ]
-    next(u for u in units if u.source == "Final").target = "Translated"
-    adapter.inject(units, game, tmp_path / "out")
-    registry = (tmp_path / "out/js/plugins.js").read_text()
-    assert '["help", 0, "Final", "Translated"]' in registry
-
-
-@pytest.mark.parametrize("broken", [None, 'help,Partial\nbad,"unterminated'])
-def test_unreadable_csv_does_not_lose_other_translations(game, project, tmp_path, broken):
-    _set_csv_files(game, "UskCsvLoader", "unique/tips", "unique/broken", "unique/more")
-    damaged = game / "data/unique/broken.csv"
-    damaged.write_text("gone,Missing\n")
-    (game / "data/unique/more.csv").write_text("more,More\n")
-    adapter = RpgMakerAdapter()
-    extract_text(project, adapter)
-    file = next(f for f in project.load_string_files() if f.source_file == "PluginText")
-    targets = {r"\C[2]案内": r"\C[2]Help", "More": "Details", "つづき": "Continue", "速さ": "Speed"}
-    for unit in file.units:
-        if unit.source in targets:
-            unit.target = targets[unit.source]
-            unit.status = Status.MT
-    project.save_string_file(file, "PluginText.json")
-    if broken is None:
-        damaged.unlink()
-    else:
-        damaged.write_text(broken)
-    events = []
-
-    class Sink:
-        def publish(self, event):
-            events.append(event)
-
-    result = extract_text(project, adapter, Sink())
-    assert result.gone == 1
-    assert any(
-        e.message_key == "extract.file.unreadable" and "broken.csv" in e.detail for e in events
-    )
-    file = next(f for f in project.load_string_files() if f.source_file == "PluginText")
-    assert {u.source: u.target for u in file.units if not u.missing and u.target} == targets
-    stub = tmp_path / "stub.exe"
-    stub.write_bytes(b"MZ")
-    patch = read_patch(build_patch(project, stub=stub).executable.read_bytes())
-    with ZipFile(BytesIO(patch.mount)) as z:
-        script = z.read("js/plugins/Bokucho.js").decode()
-    assert all(label in script for label in ("Help", "Details", "Continue", "Speed"))
+    assert isinstance(caught.value.__cause__, RpgMakerWriteError)
