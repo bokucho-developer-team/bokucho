@@ -1,0 +1,232 @@
+"""Display strings from enabled RPG Maker MZ plugins."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from bokucho.engines.rpgmaker import RpgMakerWriteError, Slot
+from bokucho.engines.rpgmaker_language import _ParameterSlot, load_registry
+
+PLUGIN_TEXT = "PluginText"
+_TEXT_TABLES = {"UskMiraTerms": "TERMS", "UskMiraStatusEX": "TEXT_ACTION_STATE"}
+_LITERAL = re.compile(r'^\s*(\w+)\s*:\s*("(?:[^"\\]|\\.)*")\s*,?\s*(?://.*)?$', re.M)
+_ID = re.compile(r"[\w.-]+", re.ASCII)
+_SPEAKER = re.compile(r"(\s*:name\[)([^,\]\\]+)([,\]].*)", re.I)
+_CODE = re.compile(r"\\[a-zA-Z]+(?:\[[^\]]*\])?")
+_RETURN_LABEL = re.compile(r'(?:\breturn\s+|\+\s*)"((?:[^"\\\n]|\\.)*)"')
+
+
+def _array(value: str) -> list[str]:
+    values = json.loads(value) if value.startswith("[") else [value]
+    return [item for item in values if isinstance(item, str) and item]
+
+
+def _rows(text: str) -> Iterator[list[str]]:
+    # ExternMessage permits literal pairs of quotes inside a multiline script.
+    row: list[str] = []
+    start = 0
+    quoted = False
+    for token in re.finditer(r'(?<!\\)"|,|\n', text + "\n"):
+        if token[0] == '"':
+            quoted = not quoted
+        elif not quoted:
+            value = text[start:token.start()]
+            row.append(value[1:-1] if value.startswith('"') and value.endswith('"') else value)
+            start = token.end()
+            if token[0] == "\n":
+                yield row
+                row = []
+    if quoted:
+        raise ValueError("Unterminated plugin CSV field")
+
+
+def _messages(data: Path, name: str, params: dict) -> Iterator[Slot]:
+    tips = name == "UskCsvLoader"
+    paths = _array(params.get("csvFiles" if tips else "Csv File Path", ""))
+    column = 1 if tips else max(1, int(params.get("Default Reference Column Index") or 1))
+    encoding = "utf-8" if tips else params.get("Csv File Encode", "utf-8").lower()
+    if encoding not in {"utf-8", "utf8", "shift_jis", "shift-jis"}:
+        raise ValueError(f"Unsupported CSV encoding: {encoding}")
+    for path in paths:
+        file = data / (path + ".csv" if tips else path)
+        if file.suffix.lower() != ".csv" or not file.resolve().is_relative_to(data.resolve()):
+            raise ValueError(f"Invalid plugin CSV path: {path}")
+        text = file.read_text(encoding="utf-8-sig" if encoding.startswith("utf") else "cp932")
+        for row in _rows(text):
+            if len(row) < 2 or not _ID.fullmatch(row[0]):
+                continue
+            key = row[0]
+            cell = row[column] if column < len(row) and row[column] else row[1]
+            lines = (cell.strip() if tips else cell).split("\n")
+            script = False
+            for i, line in enumerate(lines):
+                raw = line.strip()
+                if script:
+                    if raw == ":end":
+                        script = False
+                    continue
+                if raw.startswith(":script"):
+                    script = True
+                    continue
+                speaker = _SPEAKER.fullmatch(line)
+                if speaker:
+                    raw = speaker[2]
+                elif not raw or raw.startswith((":", "//")):
+                    continue
+                if not any(c.isalnum() for c in _CODE.sub("", raw)):
+                    continue
+                yield Slot(
+                    f"{name}:{key}:{i}", "name" if speaker else "dialogue", raw,
+                    container=lines, key=i, tags=(name, key),
+                )
+
+
+def _terms(data: Path, name: str) -> Iterator[Slot]:
+    file = data.parent / "js" / "plugins" / f"{name}.js"
+    if not file.is_file() or not file.resolve().is_relative_to(data.parent.resolve()):
+        return
+    source = file.read_text(encoding="utf-8-sig")
+    block = re.search(
+        rf"\bconst\s+{_TEXT_TABLES[name]}\s*=\s*\{{(.*?)^\s*\}};", source, re.S | re.M
+    )
+    if not block:
+        return
+    table = {key: json.loads(value) for key, value in _LITERAL.findall(block[1])}
+    for key, text in table.items():
+        if text:
+            yield Slot(f"{name}:{key}", "term", text, container=table, key=key, tags=(name,))
+
+
+def _labels(value: Any, path: tuple = ()) -> Iterator[tuple[tuple, str]]:
+    if isinstance(value, str):
+        if value.startswith(("{", "[")):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                return
+        else:
+            if value and path and (path[-1] in {"Name", "OnText", "OffText", "jp", "en"}
+                                   or "StringItems" in path):
+                yield path, value
+            return
+    if isinstance(value, (dict, list)):
+        for key, child in (value.items() if isinstance(value, dict) else enumerate(value)):
+            yield from _labels(child, (*path, key))
+
+
+@dataclass
+class _ReturnLabel(_ParameterSlot):
+    script: str = ""
+    start: int = 0
+    end: int = 0
+
+    def write(self, target: str) -> None:
+        # TextScriptBase expands backslash codes before evaluating return labels.
+        if re.search(r'["\\\r\n\x00-\x1f]', target):
+            raise RpgMakerWriteError(f"Invalid script label: {self.address}")
+        entries = json.loads(self.container[self.key])
+        text = json.loads(entries[self.path[0]])["Text"]
+        if text[:self.end] != self.script[:self.end]:
+            raise RpgMakerWriteError(f"Stale script label: {self.address}")
+        super().write(text[:self.start] + target + text[self.end:])
+
+
+def _parameters(name: str, params: dict) -> Iterator[Slot]:
+    for key, value in params.items():
+        if name == "CustomizeConfigItem" and key not in {
+            "NumberOptions", "StringOptions", "SwitchOptions", "VolumeOptions"
+        }:
+            continue
+        if name in {"TextScriptBase", "ExtraWindow"}:
+            if key != ("TextList" if name == "TextScriptBase" else "WindowList"):
+                continue
+            for i, item in enumerate(json.loads(value or "[]")):
+                if not isinstance(item, str) or not item.startswith("{"):
+                    continue
+                entry = json.loads(item)
+                text = entry.get("Text")
+                if not text or not isinstance(text, str):
+                    continue
+                if name == "TextScriptBase" and text.startswith("(() => {"):
+                    for match in reversed(list(_RETURN_LABEL.finditer(text))):
+                        label = re.search(r"[\u3041-\u3096\u30a1-\u30fa\u3400-\u9fff].*", match[1])
+                        if label and "\\" not in label[0]:
+                            yield _ReturnLabel(
+                                f"{name}:{key}:{i}:return:{match.start()}", "term", label[0],
+                                container=params, key=key, path=(i, "Text"), tags=(name,),
+                                script=text, start=match.start(1) + label.start(), end=match.end(1),
+                            )
+                    continue
+                if re.search(r"[{};=()$]", text) or not _CODE.sub("", text).strip():
+                    continue
+                yield _ParameterSlot(
+                    f"{name}:{key}:{i}:Text", "term", text, container=params, key=key,
+                    path=(i, "Text"), tags=(name,),
+                )
+        else:
+            for path, text in _labels(value):
+                yield _ParameterSlot(
+                    ":".join(map(str, (name, key, *path))), "term", text,
+                    container=params, key=key, path=path, tags=(name,),
+                )
+
+
+def plugin_text(data: Path) -> Iterator[Slot]:
+    for plugin in load_registry(data.parent / "js" / "plugins.js")[1]:
+        if plugin.get("status") is not True:
+            continue
+        name = plugin.get("name")
+        params = plugin.get("parameters") or {}
+        if name in _TEXT_TABLES:
+            yield from _terms(data, name)
+        elif name in {"ExternMessage", "UskCsvLoader"}:
+            yield from _messages(data, name, params)
+        elif name in {"CustomizeConfigItem", "Mano_InputConfig", "TextScriptBase", "ExtraWindow"}:
+            yield from _parameters(name, params)
+
+
+def plugin_script(data: Path, targets: dict[str, tuple[str, str]]) -> str:
+    """Build a source-checked overlay for plugin-owned text."""
+    changes: dict[str, list] = {}
+    parameters: dict[tuple[str, str], tuple[dict, str]] = {}
+    pending = set(targets)
+    for slot in plugin_text(data):
+        if slot.address not in pending:
+            continue
+        pending.remove(slot.address)
+        source, target = targets[slot.address]
+        if source != slot.text:
+            raise RpgMakerWriteError(f"Stale plugin text: {slot.address}")
+        if source == target:
+            continue
+        name = slot.tags[0]
+        if isinstance(slot, _ParameterSlot):
+            params = slot.container
+            parameters.setdefault((name, slot.key), (params, params[slot.key]))
+            slot.write(target)
+        elif name in _TEXT_TABLES:
+            changes.setdefault(name, []).append([slot.key, source, target])
+        else:
+            if ("\n" in target or "\r" in target or target.lstrip().startswith(":")
+                    or (slot.kind == "name" and re.search(r"[\[\],\\]", target))):
+                raise RpgMakerWriteError(f"Invalid message text: {slot.address}")
+            line = slot.container[slot.key]
+            speaker = _SPEAKER.fullmatch(line)
+            translated = (speaker[1] + target + speaker[3] if speaker
+                          else line.replace(source, target, 1))
+            changes.setdefault(name, []).append([slot.tags[1], slot.key, line, translated])
+    if pending:
+        raise RpgMakerWriteError(f"Missing plugin text: {min(pending)}")
+    for (name, key), (params, original) in parameters.items():
+        changes.setdefault("parameters", []).append([name, key, original, params[key]])
+    if not changes:
+        return ""
+    template = Path(__file__).resolve().parents[1] / "resources" / "patches" / "rpgmaker_plugins.js"
+    return template.read_text(encoding="utf-8").replace(
+        "__BOKUCHO_PLUGIN_TEXT__", json.dumps(changes, ensure_ascii=True)
+    )

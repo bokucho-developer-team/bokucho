@@ -37,7 +37,10 @@ _EXACT_MARKUP_ENGINES = frozenset({"livemaker"})
 ENGINE_CODECS = {"livemaker": "cp932"}
 
 ENGINE_CONTROL_CODES: dict[str, re.Pattern[str]] = {
-    "rpgmaker": re.compile(r"\\[CVNPI]\[[^\]]*\]|\\[G{}$.|!><^]", re.IGNORECASE),
+    "rpgmaker": re.compile(
+        r"\\(?:[CVNPIM]|TX|JS|UTERMS|TERMS|USKCSV|FS)\[[^\]]*\]|\\a[clr]|\\[G{}$.|!><^]",
+        re.IGNORECASE,
+    ),
 }
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from dataclasses import dataclass
 from enum import StrEnum
@@ -179,6 +180,11 @@ def _walkable(payload: Any, variant: Variant) -> Any:
 _RUN_CODES = frozenset({401, 405})
 _HEADER = 101
 _CHOICES = 102
+_MESSAGE_ID = re.compile(r"\\M\[[^\]\r\n]+\]", re.I)
+
+
+def message_reference(text: str) -> bool:
+    return bool(_MESSAGE_ID.fullmatch(text.strip()))
 
 
 @dataclass
@@ -251,6 +257,16 @@ def command_slots(
             speaker = parameters[4] if variant is Variant.MZ and len(parameters) > 4 else ""
         elif code == _CHOICES:
             slots += _choice_slots(command, f"{address}:c{index}")
+        elif (
+            variant is Variant.MZ and code == 357 and isinstance(parameters, list)
+            and len(parameters) >= 4 and parameters[:2] == ["TextPicture", "set"]
+            and isinstance(parameters[3], dict) and isinstance(parameters[3].get("text"), str)
+            and parameters[3]["text"].strip()
+        ):
+            args = parameters[3]
+            slots.append(Slot(
+                f"{address}:c{index}:text", "dialogue", args["text"], container=args, key="text"
+            ))
     flush()
     return slots
 
@@ -556,6 +572,7 @@ class RpgMakerAdapter(EngineAdapter):
         token: CancellationToken = _NEVER_CANCELLED,
     ) -> list[TextUnit]:
         from bokucho.engines.rpgmaker_language import PLUGIN_STEM, load_registry, plugin_slots
+        from bokucho.engines.rpgmaker_plugins import PLUGIN_TEXT, plugin_text
 
         sniffed = sniff(Path(game_path))
         layout = self._unpack(sniffed, sink, token)
@@ -585,6 +602,14 @@ class RpgMakerAdapter(EngineAdapter):
             try:
                 if path == registry:
                     slots = plugin_slots(load_registry(path)[1])
+                    if layout.variant is Variant.MZ:
+                        try:
+                            found = [
+                                _slot_unit(PLUGIN_TEXT, slot)
+                                for slot in plugin_text(layout.data_dir)
+                            ]
+                        except (ValueError, OSError) as exc:
+                            unreadable(index, str(exc))
                 elif stem == _SCRIPTS and layout.variant in RGSS_VARIANTS:
                     slots = []
                     found, problems = _script_units(path, (sniffed.root, layout.root))
@@ -611,11 +636,17 @@ class RpgMakerAdapter(EngineAdapter):
         token: CancellationToken = _NEVER_CANCELLED,
     ) -> None:
         from bokucho.engines.rpgmaker_language import PLUGIN_STEM
+        from bokucho.engines.rpgmaker_plugins import PLUGIN_TEXT, plugin_script
         from bokucho.engines.rpgmaker_scripts import ScriptRefused, rewrite_scripts
 
         layout = self._unpack(sniff(Path(game_path)), sink, token)
         scripts_variant = layout.variant in RGSS_VARIANTS
         wanted = _targets_by_file(units)
+        extra = ""
+        if layout.variant is Variant.MZ and PLUGIN_TEXT in wanted:
+            extra = plugin_script(layout.data_dir, wanted.pop(PLUGIN_TEXT))
+            if extra:
+                wanted.setdefault(PLUGIN_STEM, {})
         destination = Path(out_path) / layout.relative_data
         prepared: list[tuple[Path, Any]] = []
         mismatches: list[str] = []
@@ -648,6 +679,8 @@ class RpgMakerAdapter(EngineAdapter):
                 payload, refused = rewrite_scripts(payload, targets)
                 refusals.extend(refused)
             mismatches.extend(_write_slots(stem, slots, targets))
+            if is_registry and extra:
+                payload = (payload[0], payload[1], payload[2] + "\n;" + extra)
             folder = destination.parent / "js" if is_registry else destination
             prepared.append((folder / source.name, payload))
 
@@ -669,7 +702,7 @@ def _targets_by_file(units: list[TextUnit]) -> dict[str, dict[str, tuple[str, st
     """Each translated unit's source and target, by the file and address it came from."""
     wanted: dict[str, dict[str, tuple[str, str]]] = {}
     for unit in units:
-        if unit.target:
+        if unit.target and not message_reference(unit.source):
             reference = unit.engine_ref
             wanted.setdefault(str(reference.get("file")), {})[
                 str(reference.get("address"))
@@ -772,7 +805,7 @@ def _slot_unit(stem: str, slot) -> TextUnit:
     return TextUnit(
         id=f"{stem}:{slot.address}",
         source=slot.text,
-        status=Status.UNTRANSLATED,
+        status=Status.IGNORED if message_reference(slot.text) else Status.UNTRANSLATED,
         engine_ref={"file": stem, "address": slot.address, "kind": slot.kind},
         context=Context(speaker=slot.speaker or None, tags=list(slot.tags)),
     )

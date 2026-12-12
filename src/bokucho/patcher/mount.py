@@ -29,6 +29,13 @@ $plugins = $plugins.filter(function(plugin) { return plugin.name !== "Bokucho"; 
 $plugins.push({name: "Bokucho", status: true, description: "Bokucho translation", parameters: {}});
 /* Bokucho translation: end */\r\n"""
 
+_EARLY_REGISTRATION = REGISTRATION.replace(b"$plugins.push(", b"$plugins.unshift(")
+
+
+def _registration(metadata: dict) -> bytes:
+    return _EARLY_REGISTRATION if metadata.get("before_plugins") is True else REGISTRATION
+
+
 RPGMAKER = "rpgmaker"
 RENPY = "renpy"
 UNITY = "unity"
@@ -206,7 +213,7 @@ def inspect_mount(folder: Path, patch: Patch) -> FolderState:
             installed = (
                 record["payload"] == hashlib.sha256(patch.mount).hexdigest()
                 and registry.is_file()
-                and REGISTRATION in registry.read_bytes()
+                and _registration(record) in registry.read_bytes()
                 and assets_match
             )
             return FolderState(State.PATCHED if installed else State.UNKNOWN, True)
@@ -262,7 +269,7 @@ def install_mount(folder: Path, patch: Patch, log: Log | None = None) -> None:
         registry = _target(folder, metadata["registry"])
         _require_not_in_use(registry)
         original = registry.read_bytes()
-        if REGISTRATION in original:
+        if REGISTRATION in original or _EARLY_REGISTRATION in original:
             raise PatchError("Bokucho 註冊已存在，請先還原。")
         backup = _target(folder, BACKUP)
         if backup.exists():
@@ -281,6 +288,7 @@ def install_mount(folder: Path, patch: Patch, log: Log | None = None) -> None:
         record = {
             "payload": hashlib.sha256(patch.mount).hexdigest(),
             "registry": metadata["registry"],
+            "before_plugins": metadata.get("before_plugins") is True,
             "original": hashlib.sha256(original).hexdigest(),
             "created": [
                 {"name": name, "sha256": hashlib.sha256(data).hexdigest()}
@@ -289,7 +297,7 @@ def install_mount(folder: Path, patch: Patch, log: Log | None = None) -> None:
             "directories": [path.relative_to(folder.resolve()).as_posix() for path in directories],
         }
         (backup / "state.json").write_text(json.dumps(record), encoding="utf-8")
-        _write_registry(registry, original + REGISTRATION)
+        _write_registry(registry, original + _registration(record))
     except BaseException as error:
         try:
             _undo_install(created, directories, backup_files, backup)
@@ -375,13 +383,14 @@ def restore_mount(folder: Path, patch: Patch) -> list[str]:
         if registry.exists():
             _require_not_in_use(registry)
             current = registry.read_bytes()
+            registration = _registration(record)
             if (
-                REGISTRATION not in current
+                registration not in current
                 and current != original
                 and hashlib.sha256(current).hexdigest() != record.get("restored")
             ):
                 raise PatchError("Bokucho 註冊區塊已被修改，請保留 .bokucho-backup，無法自動還原。")
-            restored = current.replace(REGISTRATION, b"", 1)
+            restored = current.replace(registration, b"", 1)
         else:
             restored = original
         record["restored"] = hashlib.sha256(restored).hexdigest()

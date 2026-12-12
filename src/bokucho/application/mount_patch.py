@@ -12,8 +12,15 @@ from typing import Any
 
 from bokucho.application.errors import InvalidProject
 from bokucho.application.projects import injectable_units, resolve_game_path
-from bokucho.engines.rpgmaker import RGSS_VARIANTS, file_slots, load_data, sniff
+from bokucho.engines.rpgmaker import (
+    RGSS_VARIANTS,
+    file_slots,
+    load_data,
+    message_reference,
+    sniff,
+)
 from bokucho.engines.rpgmaker_language import PLUGIN_STEM
+from bokucho.engines.rpgmaker_plugins import PLUGIN_TEXT, plugin_script
 from bokucho.model import TextUnit
 from bokucho.patcher.payload import safe_parts
 from bokucho.project import Project, unpacked_game_dir
@@ -36,7 +43,14 @@ def write_rpgmaker_mount(project: Project, destination: Path) -> bool:
         return False
     checks = {layout.data_dir / "System.json"}
     translations = {}
-    for stem, units in sorted(_mounted_units(project).items()):
+    mounted = _mounted_units(project)
+    extra = ""
+    if PLUGIN_TEXT in mounted:
+        extra = plugin_script(layout.data_dir, {
+            address: (unit.source, unit.target)
+            for address, unit in mounted.pop(PLUGIN_TEXT).items()
+        })
+    for stem, units in sorted(mounted.items()):
         source = layout.data_dir / f"{stem}.json"
         if not source.is_file():
             raise InvalidProject(f"Translation source no longer exists: {source}")
@@ -54,9 +68,10 @@ def write_rpgmaker_mount(project: Project, destination: Path) -> bool:
     )
     target = destination / base / "js" / "plugins" / "Bokucho.js"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(script, encoding="utf-8")
+    target.write_text(script + extra, encoding="utf-8")
     metadata = {
         "registry": (base / "js" / "plugins.js").as_posix(),
+        "before_plugins": bool(extra),
         "checks": {
             path.relative_to(layout.root).as_posix(): sha256(path.read_bytes()).hexdigest()
             for path in sorted(checks)
@@ -70,7 +85,7 @@ def _mounted_units(project: Project) -> dict[str, dict[str, TextUnit]]:
     """The translated units by data file and address; a plugin parameter cannot be mounted."""
     wanted: dict[str, dict[str, TextUnit]] = {}
     for unit in injectable_units(project):
-        if unit.target and unit.kind != "image":
+        if unit.target and unit.kind != "image" and not message_reference(unit.source):
             stem = str(unit.engine_ref.get("file", ""))
             if stem == PLUGIN_STEM:
                 raise InvalidProject(
