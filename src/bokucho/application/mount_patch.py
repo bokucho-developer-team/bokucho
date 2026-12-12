@@ -14,6 +14,7 @@ from bokucho.application.errors import InvalidProject
 from bokucho.application.projects import injectable_units, resolve_game_path
 from bokucho.engines.rpgmaker import (
     RGSS_VARIANTS,
+    RpgMakerWriteError,
     file_slots,
     load_data,
     message_reference,
@@ -46,10 +47,14 @@ def write_rpgmaker_mount(project: Project, destination: Path) -> bool:
     mounted = _mounted_units(project)
     extra = ""
     if PLUGIN_TEXT in mounted:
-        extra = plugin_script(layout.data_dir, {
+        targets = {
             address: (unit.source, unit.target)
             for address, unit in mounted.pop(PLUGIN_TEXT).items()
-        })
+        }
+        try:
+            extra = plugin_script(layout.data_dir, targets)
+        except RpgMakerWriteError as exc:
+            raise InvalidProject(str(exc)) from exc
     for stem, units in sorted(mounted.items()):
         source = layout.data_dir / f"{stem}.json"
         if not source.is_file():

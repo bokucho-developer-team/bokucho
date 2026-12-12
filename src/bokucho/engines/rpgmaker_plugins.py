@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from typing import Any
 from bokucho.engines.rpgmaker import RpgMakerWriteError, Slot
 from bokucho.engines.rpgmaker_language import _ParameterSlot, load_registry
 
+_log = logging.getLogger(__name__)
 PLUGIN_TEXT = "PluginText"
 _TEXT_TABLES = {"UskMiraTerms": "TERMS", "UskMiraStatusEX": "TEXT_ACTION_STATE"}
 _LITERAL = re.compile(r'^\s*(\w+)\s*:\s*("(?:[^"\\]|\\.)*")\s*,?\s*(?://.*)?$', re.M)
@@ -45,45 +47,54 @@ def _rows(text: str) -> Iterator[list[str]]:
         raise ValueError("Unterminated plugin CSV field")
 
 
-def _messages(data: Path, name: str, params: dict) -> Iterator[Slot]:
+def _messages(
+    data: Path, name: str, params: dict, warn: Callable[[str], None]
+) -> Iterator[Slot]:
     tips = name == "UskCsvLoader"
     paths = _array(params.get("csvFiles" if tips else "Csv File Path", ""))
     column = 1 if tips else max(1, int(params.get("Default Reference Column Index") or 1))
     encoding = "utf-8" if tips else params.get("Csv File Encode", "utf-8").lower()
     if encoding not in {"utf-8", "utf8", "shift_jis", "shift-jis"}:
         raise ValueError(f"Unsupported CSV encoding: {encoding}")
+    messages: dict[str, str] = {}
     for path in paths:
         file = data / (path + ".csv" if tips else path)
-        if file.suffix.lower() != ".csv" or not file.resolve().is_relative_to(data.resolve()):
-            raise ValueError(f"Invalid plugin CSV path: {path}")
-        text = file.read_text(encoding="utf-8-sig" if encoding.startswith("utf") else "cp932")
-        for row in _rows(text):
-            if len(row) < 2 or not _ID.fullmatch(row[0]):
+        try:
+            if file.suffix.lower() != ".csv" or not file.resolve().is_relative_to(data.resolve()):
+                raise ValueError(f"Invalid plugin CSV path: {path}")
+            text = file.read_text(encoding="utf-8-sig" if encoding.startswith("utf") else "cp932")
+            rows = list(_rows(text))
+        except (OSError, ValueError) as exc:
+            warn(f"{name}: {file.name}: {exc}")
+            continue
+        # Both loaders replace a key's entire message on each later assignment.
+        for row in rows:
+            key = row[0].strip() if tips else row[0]
+            if len(row) >= 2 and _ID.fullmatch(key):
+                messages[key] = row[column] if column < len(row) and row[column] else row[1]
+    for key, cell in messages.items():
+        lines = (cell.strip() if tips else cell).split("\n")
+        script = False
+        for i, line in enumerate(lines):
+            raw = line.strip()
+            if script:
+                if raw == ":end":
+                    script = False
                 continue
-            key = row[0]
-            cell = row[column] if column < len(row) and row[column] else row[1]
-            lines = (cell.strip() if tips else cell).split("\n")
-            script = False
-            for i, line in enumerate(lines):
-                raw = line.strip()
-                if script:
-                    if raw == ":end":
-                        script = False
-                    continue
-                if raw.startswith(":script"):
-                    script = True
-                    continue
-                speaker = _SPEAKER.fullmatch(line)
-                if speaker:
-                    raw = speaker[2]
-                elif not raw or raw.startswith((":", "//")):
-                    continue
-                if not any(c.isalnum() for c in _CODE.sub("", raw)):
-                    continue
-                yield Slot(
-                    f"{name}:{key}:{i}", "name" if speaker else "dialogue", raw,
-                    container=lines, key=i, tags=(name, key),
-                )
+            if raw.startswith(":script"):
+                script = True
+                continue
+            speaker = _SPEAKER.fullmatch(line)
+            if speaker:
+                raw = speaker[2]
+            elif not raw or raw.startswith((":", "//")):
+                continue
+            if not any(c.isalnum() for c in _CODE.sub("", raw)):
+                continue
+            yield Slot(
+                f"{name}:{key}:{i}", "name" if speaker else "dialogue", raw,
+                container=lines, key=i, tags=(name, key),
+            )
 
 
 def _terms(data: Path, name: str) -> Iterator[Slot]:
@@ -176,18 +187,23 @@ def _parameters(name: str, params: dict) -> Iterator[Slot]:
                 )
 
 
-def plugin_text(data: Path) -> Iterator[Slot]:
+def plugin_text(data: Path, warn: Callable[[str], None] = _log.warning) -> Iterator[Slot]:
     for plugin in load_registry(data.parent / "js" / "plugins.js")[1]:
         if plugin.get("status") is not True:
             continue
         name = plugin.get("name")
         params = plugin.get("parameters") or {}
-        if name in _TEXT_TABLES:
-            yield from _terms(data, name)
-        elif name in {"ExternMessage", "UskCsvLoader"}:
-            yield from _messages(data, name, params)
-        elif name in {"CustomizeConfigItem", "Mano_InputConfig", "TextScriptBase", "ExtraWindow"}:
-            yield from _parameters(name, params)
+        try:
+            if name in _TEXT_TABLES:
+                yield from _terms(data, name)
+            elif name in {"ExternMessage", "UskCsvLoader"}:
+                yield from _messages(data, name, params, warn)
+            elif name in {
+                "CustomizeConfigItem", "Mano_InputConfig", "TextScriptBase", "ExtraWindow"
+            }:
+                yield from _parameters(name, params)
+        except (OSError, ValueError) as exc:
+            warn(f"{name}: {exc}")
 
 
 def plugin_script(data: Path, targets: dict[str, tuple[str, str]]) -> str:
