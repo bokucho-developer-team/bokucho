@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -45,7 +45,9 @@ def _rows(text: str) -> Iterator[list[str]]:
         raise ValueError("Unterminated plugin CSV field")
 
 
-def _messages(data: Path, name: str, params: dict) -> Iterator[Slot]:
+def _message_cells(
+    data: Path, name: str, params: dict, on_error: Callable[[str], None] | None
+) -> Iterator[tuple[str, str]]:
     tips = name == "UskCsvLoader"
     paths = _array(params.get("csvFiles" if tips else "Csv File Path", ""))
     column = 1 if tips else max(1, int(params.get("Default Reference Column Index") or 1))
@@ -54,36 +56,53 @@ def _messages(data: Path, name: str, params: dict) -> Iterator[Slot]:
         raise ValueError(f"Unsupported CSV encoding: {encoding}")
     for path in paths:
         file = data / (path + ".csv" if tips else path)
-        if file.suffix.lower() != ".csv" or not file.resolve().is_relative_to(data.resolve()):
-            raise ValueError(f"Invalid plugin CSV path: {path}")
-        text = file.read_text(encoding="utf-8-sig" if encoding.startswith("utf") else "cp932")
-        for row in _rows(text):
+        try:
+            if file.suffix.lower() != ".csv" or not file.resolve().is_relative_to(data.resolve()):
+                raise ValueError(f"Invalid plugin CSV path: {path}")
+            text = file.read_text(encoding="utf-8-sig" if encoding.startswith("utf") else "cp932")
+            rows = list(_rows(text))
+        except (OSError, ValueError) as exc:
+            if on_error is None:
+                raise
+            on_error(f"{name} ({path}): {exc}")
+            continue
+        for row in rows:
             if len(row) < 2 or not _ID.fullmatch(row[0]):
                 continue
-            key = row[0]
-            cell = row[column] if column < len(row) and row[column] else row[1]
-            lines = (cell.strip() if tips else cell).split("\n")
-            script = False
-            for i, line in enumerate(lines):
-                raw = line.strip()
-                if script:
-                    if raw == ":end":
-                        script = False
-                    continue
-                if raw.startswith(":script"):
-                    script = True
-                    continue
-                speaker = _SPEAKER.fullmatch(line)
-                if speaker:
-                    raw = speaker[2]
-                elif not raw or raw.startswith((":", "//")):
-                    continue
-                if not any(c.isalnum() for c in _CODE.sub("", raw)):
-                    continue
-                yield Slot(
-                    f"{name}:{key}:{i}", "name" if speaker else "dialogue", raw,
-                    container=lines, key=i, tags=(name, key),
-                )
+            yield row[0], row[column] if column < len(row) and row[column] else row[1]
+
+
+def _messages(
+    data: Path, name: str, params: dict, on_error: Callable[[str], None] | None
+) -> Iterator[Slot]:
+    tips = name == "UskCsvLoader"
+    cells = _message_cells(data, name, params, on_error)
+    if tips:
+        # The loader overwrites each key with the last row in configured file order.
+        cells = iter(dict(cells).items())
+    for key, cell in cells:
+        lines = (cell.strip() if tips else cell).split("\n")
+        script = False
+        for i, line in enumerate(lines):
+            raw = line.strip()
+            if script:
+                if raw == ":end":
+                    script = False
+                continue
+            if raw.startswith(":script"):
+                script = True
+                continue
+            speaker = _SPEAKER.fullmatch(line)
+            if speaker:
+                raw = speaker[2]
+            elif not raw or raw.startswith((":", "//")):
+                continue
+            if not any(c.isalnum() for c in _CODE.sub("", raw)):
+                continue
+            yield Slot(
+                f"{name}:{key}:{i}", "name" if speaker else "dialogue", raw,
+                container=lines, key=i, tags=(name, key),
+            )
 
 
 def _terms(data: Path, name: str) -> Iterator[Slot]:
@@ -176,18 +195,28 @@ def _parameters(name: str, params: dict) -> Iterator[Slot]:
                 )
 
 
-def plugin_text(data: Path) -> Iterator[Slot]:
+def plugin_text(
+    data: Path, *, on_error: Callable[[str], None] | None = None
+) -> Iterator[Slot]:
+    """Read enabled plugin text; extraction may report and skip unreadable sources."""
     for plugin in load_registry(data.parent / "js" / "plugins.js")[1]:
         if plugin.get("status") is not True:
             continue
         name = plugin.get("name")
         params = plugin.get("parameters") or {}
-        if name in _TEXT_TABLES:
-            yield from _terms(data, name)
-        elif name in {"ExternMessage", "UskCsvLoader"}:
-            yield from _messages(data, name, params)
-        elif name in {"CustomizeConfigItem", "Mano_InputConfig", "TextScriptBase", "ExtraWindow"}:
-            yield from _parameters(name, params)
+        try:
+            if name in _TEXT_TABLES:
+                yield from _terms(data, name)
+            elif name in {"ExternMessage", "UskCsvLoader"}:
+                yield from _messages(data, name, params, on_error)
+            elif name in {
+                "CustomizeConfigItem", "Mano_InputConfig", "TextScriptBase", "ExtraWindow",
+            }:
+                yield from _parameters(name, params)
+        except (OSError, ValueError) as exc:
+            if on_error is None:
+                raise
+            on_error(f"{name}: {exc}")
 
 
 def plugin_script(data: Path, targets: dict[str, tuple[str, str]]) -> str:
