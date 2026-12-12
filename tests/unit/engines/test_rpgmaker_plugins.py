@@ -93,6 +93,32 @@ def test_plugin_display_text_round_trips_without_sending_scripts(game, tmp_path)
     ).replace("\\n", "\n")
 
 
+def test_bracketed_option_labels_round_trip_as_literal_text(game, tmp_path):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    plugin = next(p for p in payload[1] if p["name"] == "CustomizeConfigItem")
+    option = {
+        "Name": "[確認]",
+        "StringItems": json.dumps(["{通常}", "[1]", "高速"]),
+        "VariableID": "2",
+    }
+    plugin["parameters"]["StringOptions"] = json.dumps([json.dumps(option)])
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+
+    adapter = RpgMakerAdapter()
+    units = [u for u in adapter.extract(game) if "CustomizeConfigItem" in u.context.tags]
+    assert [u.source for u in units] == ["[確認]", "{通常}", "[1]", "高速"]
+    for unit in units:
+        unit.target = {"[確認]": "[Confirm]", "{通常}": "{Normal}"}.get(unit.source, "")
+    adapter.inject(units, game, tmp_path / "out")
+    script = (tmp_path / "out/js/plugins.js").read_text(encoding="utf-8")
+    changes, _ = json.JSONDecoder().raw_decode(script.split("var text = ", 1)[1])
+    translated = json.loads(json.loads(changes["parameters"][0][3])[0])
+    assert translated["Name"] == "[Confirm]"
+    assert json.loads(translated["StringItems"]) == ["{Normal}", "[1]", "高速"]
+    assert translated["VariableID"] == "2"
+
+
 def _project(game, tmp_path):
     project = create_project(CreateProjectRequest(
         tmp_path / "project", "demo", "ja", "zh-tw", "rpgmaker-mz"

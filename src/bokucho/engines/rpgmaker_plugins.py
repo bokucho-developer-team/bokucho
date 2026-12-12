@@ -122,15 +122,17 @@ def _terms(data: Path, name: str) -> Iterator[Slot]:
 
 def _labels(value: Any, path: tuple = ()) -> Iterator[tuple[tuple, str]]:
     if isinstance(value, str):
-        if value.startswith(("{", "[")):
-            try:
-                value = json.loads(value)
-            except ValueError:
-                return
-        else:
-            if value and path and (path[-1] in {"Name", "OnText", "OffText", "jp", "en"}
-                                   or "StringItems" in path):
-                yield path, value
+        if value and path and (
+            path[-1] in {"Name", "OnText", "OffText", "jp", "en"}
+            or (len(path) >= 2 and path[-2] == "StringItems" and isinstance(path[-1], int))
+        ):
+            yield path, value
+            return
+        if not value.startswith(("{", "[")):
+            return
+        try:
+            value = json.loads(value)
+        except ValueError:
             return
     if isinstance(value, (dict, list)):
         for key, child in (value.items() if isinstance(value, dict) else enumerate(value)):
