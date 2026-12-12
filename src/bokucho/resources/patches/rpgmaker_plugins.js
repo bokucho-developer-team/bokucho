@@ -34,9 +34,15 @@
 
     window.addEventListener("load", function () {
         if (text.UskMiraTerms && typeof USKTERMS !== "undefined") {
-            text.UskMiraTerms.forEach(function (change) {
-                if (USKTERMS[change[0]] === change[1]) USKTERMS[change[0]] = change[2];
-            });
+            // Other plugins read the original terms during boot before any scene displays them.
+            var start = Scene_Boot.prototype.start;
+            Scene_Boot.prototype.start = function () {
+                var result = start.apply(this, arguments);
+                text.UskMiraTerms.forEach(function (change) {
+                    if (USKTERMS[change[0]] === change[1]) USKTERMS[change[0]] = change[2];
+                });
+                return result;
+            };
         }
         if (text.UskMiraStatusEX && typeof MIRA !== "undefined" && MIRA.getTextAction) {
             var action = MIRA.getTextAction;
