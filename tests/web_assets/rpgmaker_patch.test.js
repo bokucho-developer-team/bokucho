@@ -6,6 +6,30 @@ const template = readFileSync(
   new URL("../../src/bokucho/resources/patches/rpgmaker.js", import.meta.url), "utf8",
 );
 
+test("MZ boot reads original plugin terms before the first scene uses translations", () => {
+  const overlay = readFileSync(
+    new URL("../../src/bokucho/resources/patches/rpgmaker_plugins.js", import.meta.url), "utf8",
+  );
+  const terms = { menu: "Menu", title: "Title" };
+  class Boot {
+    start() {
+      this.original = terms.menu;
+      terms.title = "Custom title";
+    }
+  }
+  const changes = { UskMiraTerms: [["menu", "Menu", "選單"], ["title", "Title", "標題"]] };
+  const context = {
+    Scene_Boot: Boot,
+    USKTERMS: terms,
+    window: { addEventListener(event, run) { if (event === "load") run(); } },
+  };
+  runInNewContext(overlay.replace("__BOKUCHO_PLUGIN_TEXT__", JSON.stringify(changes)), context);
+  const boot = new Boot();
+  boot.start();
+  expect(boot.original).toBe("Menu");
+  expect(terms).toEqual({ menu: "選單", title: "Custom title" });
+});
+
 function plugin(translations, pictures = {}, extra = {}) {
   const seen = [];
   const context = {

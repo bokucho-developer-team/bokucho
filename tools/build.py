@@ -103,7 +103,7 @@ def pyinstaller_arguments(
         "--clean",
         "--noconfirm",
         "--onefile",
-        "--windowed",
+        "--console",
         "--name=Bokucho",
         f"--icon={ICON}",
         f"--paths={source_root}",
