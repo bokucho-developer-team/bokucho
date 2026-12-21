@@ -44,7 +44,8 @@
             var last = tail ? "([^\\r\\n]{1,80}?)"
                 : "([^\\r\\n]{1,80}?)(?=(?:\\\\[A-Za-z]+(?:\\[[^\\]\\r\\n]*\\])?)*(?:[\\r\\n]|$))";
             var pattern = parts.length ? parts.join("([^\\r\\n]{1,80}?)") + last + tail : tail;
-            if (method === "drawTrait") pattern = "^" + pattern + "$";
+            // A trailing placeholder's lookahead already ends the row before its reset codes.
+            if (method === "drawTrait") pattern = "^" + pattern + (tail ? "$" : "");
             return {
                 pattern: new RegExp(pattern, "g"),
                 numbers: (entry[1].match(/%\d+/g) || []).map(function (t) { return t.slice(1); }),

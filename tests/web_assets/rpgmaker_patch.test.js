@@ -122,6 +122,7 @@ test("MZ equipment traits match a whole row and preserve signed values and drawi
   expect(row("上限 -5％")).toEqual(["上限值 -5％", 4, 12, 245]);
   expect(row("上限 +15％")[0]).toBe("上限提高 15％");
   expect(row("回数 12")[0]).toBe("12 次");
+  expect(row("回数 12\\C[0]")[0]).toBe("12 次\\C[0]");
   expect(row("other 回数 12")[0]).toBe("other 回数 12");
 });
 
