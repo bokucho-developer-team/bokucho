@@ -41,6 +41,8 @@ ENGINE_CONTROL_CODES: dict[str, re.Pattern[str]] = {
         r"\\(?:[CVNPIM]|TX|JS|UTERMS|TERMS|USKCSV|FS)\[[^\]]*\]|\\a[clr]|\\[G{}$.|!><^]",
         re.IGNORECASE,
     ),
+    # Pixel Game Maker MV text: \C[...] colour, \S[...] size; \\ is a literal backslash.
+    "pgmmv": re.compile(r"\\\\|\\[CS]\[[^\]]*\]"),
 }
 
 

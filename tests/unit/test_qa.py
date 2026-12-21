@@ -234,6 +234,25 @@ def test_concrete_rpg_maker_types_keep_control_code_checks(engine):
     assert missing_control_codes(r"Wait\!then go", "等一下然後走", engine) == [r"\!"]
 
 
+def test_pgmmv_colour_and_size_tags_are_protected_and_checked():
+    source = "OPTION\n\\C[#FF0000]プレイ再開\\C[]\n\\S[+4]設定\\S[]"
+    assert translation_tokens(source, "pgmmv") == [
+        {"token": "\\C[#FF0000]", "kind": "control", "count": 1},
+        {"token": "\\C[]", "kind": "control", "count": 1},
+        {"token": "\\S[+4]", "kind": "control", "count": 1},
+        {"token": "\\S[]", "kind": "control", "count": 1},
+    ]
+    assert missing_control_codes(source, "OPTION\n繼續遊戲\n\\S[+4]設定\\S[]", "pgmmv") == [
+        "\\C[#FF0000]",
+        "\\C[]",
+    ]
+
+
+def test_a_pgmmv_literal_backslash_is_not_read_as_a_tag():
+    assert missing_control_codes("\\\\C[1]", "\\\\C[1]", "pgmmv") == []
+    assert missing_control_codes("\\\\C[1]", "C[1]", "pgmmv") == ["\\\\"]
+
+
 def test_other_engines_are_not_checked_for_rpg_maker_codes():
     assert missing_control_codes('He said \\"hi\\".', "他說「嗨」。", "renpy") == []
 
