@@ -240,18 +240,23 @@ def _messages(
             )
 
 
+def _decode(literal: str) -> str | None:
+    """The text of a JavaScript string literal, or None when it uses an escape JSON lacks."""
+    try:
+        return json.loads(literal)
+    except ValueError:
+        return None
+
+
 def _status_text(source: str, name: str) -> Iterator[Slot]:
     age = re.search(rf'^[ \t]*const old = ({_STRING.pattern}) \+ TEXT_PROFILE\.old;', source, re.M)
-    if age:
-        yield Slot(
-            f"{name}:TEXT_PROFILE:age", "term", json.loads(age[1]),
-            key="age", tags=(name, "profile"),
-        )
+    if age and (text := _decode(age[1])):
+        yield Slot(f"{name}:TEXT_PROFILE:age", "term", text, key="age", tags=(name, "profile"))
     for _, block, body in _STATUS_BLOCK.findall(source):
         route = "profile" if block == "TEXT_PROFILE" else "display"
         for i, literal in enumerate(dict.fromkeys(_STATUS_VALUE.findall(body))):
-            text = json.loads(literal)
-            if block == "TEXT_RELEASE" and text in {"無し", "主人公クラス"}:
+            text = _decode(literal)
+            if text is None or block == "TEXT_RELEASE" and text in {"無し", "主人公クラス"}:
                 continue
             if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
                 key = f"{block}:{i}"
@@ -266,8 +271,10 @@ def _equipment_traits(source: str) -> Iterator[tuple[str, str]]:
         if bonus:
             if line == "elementList.push(text);":
                 bonus = ""
-            elif suffix := re.fullmatch(rf"text = text \+ ({_STRING.pattern});", line):
-                groups.setdefault("elementBonus", {})[bonus + json.loads(suffix[1])] = None
+            elif (suffix := re.fullmatch(rf"text = text \+ ({_STRING.pattern});", line)) and (
+                tail := _decode(suffix[1])
+            ) is not None:
+                groups.setdefault("elementBonus", {})[bonus + tail] = None
         if match := _TRAIT_LINE.fullmatch(line):
             group, expression = match.groups()
         elif line.startswith("const text = ") and " + name + " in line:
@@ -279,9 +286,12 @@ def _equipment_traits(source: str) -> Iterator[tuple[str, str]]:
         value = _TRAIT_VALUE.fullmatch(expression)
         if not value:
             continue
-        text = json.loads(value[1])
+        text = _decode(value[1])
+        tail = _decode(value[2]) if value[2] else ""
+        if text is None or tail is None:
+            continue
         if value[1] != expression:
-            text += "%1" + (json.loads(value[2]) if value[2] else "")
+            text += "%1" + tail
         if group != "resistList" and not text.startswith(r"\C[16]▶"):
             continue
         if not re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
@@ -312,16 +322,15 @@ def _terms(data: Path, name: str) -> Iterator[Slot]:
         ):
             labels.update((f"{block}:{k}", v) for k, v in _LITERAL.findall(body))
         for key, literal in labels.items():
-            text = json.loads(literal)
+            text = _decode(literal) or ""
             if len(text) > 1 and re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
                 yield Slot(f"{name}:{key}", "term", text, key=key, tags=(name, "display"))
         if name not in _TEXT_TABLES:
             return
     if name == "UskUniqueLog":
         for index, literal in enumerate(_FORCED_LOG.findall(source)):
-            yield Slot(
-                f"{name}:forcedAddLog:{index}", "term", json.loads(literal), key=index, tags=(name,)
-            )
+            if (text := _decode(literal)) is not None:
+                yield Slot(f"{name}:forcedAddLog:{index}", "term", text, key=index, tags=(name,))
         return
     for table_name in _TEXT_TABLES[name]:
         block = re.search(
@@ -456,6 +465,8 @@ def plugin_script(data: Path, targets: dict[str, tuple[str, str]]) -> str:
             parameters.setdefault((name, slot.key), (params, params[slot.key]))
             slot.write(target)
         elif name in _DISPLAY_PLUGINS and len(slot.tags) == 2:
+            if sorted(re.findall(r"%\d+", target)) != sorted(re.findall(r"%\d+", source)):
+                raise RpgMakerWriteError(f"{slot.address}: placeholders must match the source")
             changes.setdefault(slot.tags[1], []).append([name, source, target])
         elif name in _TEXT_TABLES or name == "UskUniqueLog":
             changes.setdefault(name, []).append([slot.key, source, target])

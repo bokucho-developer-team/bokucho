@@ -234,7 +234,8 @@ def test_status_arrays_and_equipment_traits_extract_only_display_values(game):
     scripts = {
         "UskMiraStatusEX": (
             'const TEXT_PROFILE = {\n    normal: [\n        "冒険者",\n    ],\n};\n'
-            'const TEXT_PROVOKE = {\n    "normal": [\n        "挑発した！",\n    ],\n};\n'
+            'const TEXT_PROVOKE = {\n    "normal": [\n        "挑発した！",\n'
+            '        "\\\'挑発\\\'した",\n    ],\n};\n'
             'const INTERNAL = [\n    "内部キー",\n];'
         ),
         "SceneCustomMenuEx": (
@@ -245,6 +246,8 @@ def test_status_arrays_and_equipment_traits_extract_only_display_values(game):
             'elementList.push("\\\\C[16]▶『" + name + "』に弱い");\n'
             'elementList.push("\\\\C[16]▶『" + name + "』に弱い");\n'
             'exParamList.push("\\\\C[16]▶内部" + getKey());\n'
+            'exParamList.push("\\\\C[16]▶\\\'特殊\\\' " + rate + "％");\n'
+            'const TEXT_QUOTED = "\\\'名前\\\'";\n'
             '// resistList.push("『" + name + "』未使用");'
         ),
     }
@@ -258,6 +261,24 @@ def test_status_arrays_and_equipment_traits_extract_only_display_values(game):
         "冒険者", "挑発した！", "『%1』耐性が向上", r"\C[16]▶毎ターン %1％ 回復",
         r"\C[16]▶防御時、攻撃力上昇", r"\C[16]▶上限 %1％", r"\C[16]▶『%1』に弱い",
     }
+
+
+def test_display_translations_keep_the_source_placeholders(game, tmp_path):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    payload[1].append({"name": "SceneCustomMenuEx", "status": True, "parameters": {}})
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    (game / "js/plugins/SceneCustomMenuEx.js").write_text(
+        'eroParamList.push("\\\\C[16]▶上限 " + limit + "％");', encoding="utf-8"
+    )
+    adapter = RpgMakerAdapter()
+    [unit] = [u for u in adapter.extract(game) if "SceneCustomMenuEx" in u.context.tags]
+    unit.target = r"\C[16]▶Limit ％"
+    with pytest.raises(RpgMakerWriteError, match="placeholders"):
+        adapter.inject([unit], game, tmp_path / "invalid")
+    unit.target = r"\C[16]▶Limit %1％"
+    adapter.inject([unit], game, tmp_path / "out")
+    assert "Limit %1" in (tmp_path / "out/js/plugins.js").read_text(encoding="utf-8")
 
 
 def _csv_files(game, name, *paths):

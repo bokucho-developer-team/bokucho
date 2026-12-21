@@ -78,6 +78,8 @@ test("MZ display translations keep log values, control codes and drawing argumen
       ["UskMiraStatusEX", "消費 %1", "%1 消耗"],
       ["SceneCustomMenuEx", "状態", "狀態"],
       ["SceneCustomMenuEx", "状態異常", "異常狀態"],
+      ["SceneCustomMenuEx", "特殊：名称", "特殊名稱"],
+      ["SceneCustomMenuEx", "名称：%1。", "名稱：%1。"],
     ],
     profile: [["UskMiraStatusEX", "冒険者", "冒險者"]],
     UskUniqueLog: [[0, "\\P[1] wins", "\\P[1]勝利"], [1, "戦闘開始", "消費 5"]],
@@ -92,6 +94,9 @@ test("MZ display translations keep log values, control codes and drawing argumen
   expect(log.forcedAddLog("Cost: MP [13]!", "log")).toEqual(["Cost: MP [13]!", "log"]);
   expect(log.forcedAddLog("結果 B / A。", "log")).toEqual(["結果：A，B。", "log"]);
   expect(log.forcedAddLog("消費 123", "log")).toEqual(["123 消耗", "log"]);
+  expect(log.forcedAddLog("\\C[2]消費 5\\C[0]", "log")).toEqual(["\\C[2]5 消耗\\C[0]", "log"]);
+  expect(new Window().drawText("特殊：名称：通常、名称：毒。", 0))
+    .toEqual(["特殊名稱：通常、名稱：毒。", 0]);
   expect(new Window().drawText("状態異常と状態", 0)).toEqual(["異常狀態と狀態", 0]);
   expect(log.forcedAddLog("戦闘開始", "log")).toEqual(["消費 5", "log"]);
 });

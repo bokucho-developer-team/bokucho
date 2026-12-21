@@ -40,10 +40,10 @@
                 return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
             });
             var tail = parts.pop();
-            // A placeholder that ends the source holds the rest of the drawn text.
-            var pattern = parts.length
-                ? parts.join("([^\\r\\n]{1,80}?)") + (tail ? "([^\\r\\n]{1,80}?)" : "([^\\r\\n]{1,80})") + tail
-                : tail;
+            // A placeholder that ends the source holds the rest of the line before trailing control codes.
+            var last = tail ? "([^\\r\\n]{1,80}?)"
+                : "([^\\r\\n]{1,80}?)(?=(?:\\\\[A-Za-z]+(?:\\[[^\\]\\r\\n]*\\])?)*(?:[\\r\\n]|$))";
+            var pattern = parts.length ? parts.join("([^\\r\\n]{1,80}?)") + last + tail : tail;
             if (method === "drawTrait") pattern = "^" + pattern + "$";
             return {
                 pattern: new RegExp(pattern, "g"),
@@ -59,27 +59,24 @@
 
     // Rules match the original text only; among overlapping matches the earliest, then the longest, wins.
     function translateText(rules, value) {
-        var found = [];
-        rules.forEach(function (rule) {
-            rule.pattern.lastIndex = 0;
-            for (var match; (match = rule.pattern.exec(value)); ) {
-                if (!match[0]) rule.pattern.lastIndex++;
-                else found.push({ rule: rule, match: match });
-            }
-        });
-        found.sort(function (a, b) {
-            return a.match.index - b.match.index || b.match[0].length - a.match[0].length;
-        });
         var out = "", at = 0;
-        found.forEach(function (f) {
-            if (f.match.index < at) return;
-            out += value.slice(at, f.match.index) + f.rule.target.replace(/%(\d+)/g, function (token, n) {
-                var i = f.rule.numbers.indexOf(n);
-                return i < 0 ? token : f.match[i + 1];
+        for (;;) {
+            var best = null;
+            rules.forEach(function (rule) {
+                rule.pattern.lastIndex = at;
+                var match = rule.pattern.exec(value);
+                if (match && match[0] && (!best || match.index < best.match.index
+                        || match.index === best.match.index && match[0].length > best.match[0].length)) {
+                    best = { rule: rule, match: match };
+                }
             });
-            at = f.match.index + f.match[0].length;
-        });
-        return out + value.slice(at);
+            if (!best) return out + value.slice(at);
+            out += value.slice(at, best.match.index) + best.rule.target.replace(/%(\d+)/g, function (token, n) {
+                var i = best.rule.numbers.indexOf(n);
+                return i < 0 ? token : best.match[i + 1];
+            });
+            at = best.match.index + best.match[0].length;
+        }
     }
 
     window.addEventListener("load", function () {
