@@ -504,6 +504,84 @@ def _kirikiri_patch(project: Project, work: Path, token: CancellationToken) -> P
     return patch
 
 
+def _pgmmv_fills(units: Sequence[TextUnit], root: Path) -> list:
+    """For each game font a translated text is drawn in, what draws the characters it lacks."""
+    from bokucho.application.rgss_font import fill_face
+
+    drawn: dict[str, list[str]] = {}
+    for unit in units:
+        if unit.target and unit.engine_ref.get("font"):
+            drawn.setdefault(unit.engine_ref["font"], []).append(unit.target)
+    fills = []
+    for name, texts in sorted(drawn.items()):
+        if not (root / name).is_file():
+            _log.warning("Font fill skipped: the game ships no %s.", name)
+            continue
+        try:
+            fill = fill_face(root / name, 0, name, texts)
+        except Exception as error:  # noqa: BLE001 - a font fill never stops a release
+            _log.warning("Font fill of %s skipped: %s", name, error)
+            continue
+        if fill is not None:
+            fills.append(fill)
+    return fills
+
+
+def _pgmmv_patch(project: Project, work: Path, token: CancellationToken) -> Patch:
+    """A recipe the player's patcher injects into the player's own ``project.json``, with the
+    game fonts the translation is drawn in filled and the translated pictures encrypted."""
+    from bokucho.engines.pgmmv import IMAGES, PROJECT, game_root
+    from bokucho.images import IMAGES_STRINGS_FILE
+
+    root = game_root(resolve_game_path(project))
+    units = injectable_units(project)
+    fills = _pgmmv_fills(units, root)
+    overlay = project.root / "out"
+    pictures = [f"{IMAGES}/{relative}" for relative in _overlay_pictures(overlay)]
+    if stray := [name for name in pictures if not (root / name).is_file()]:
+        raise ReleaseBlocked("The game holds no picture named " + ", ".join(stray[:3]))
+    names = [PROJECT, *(fill.base for fill in fills), *pictures]
+    patched = [name for name in names if backup_path(root / name).is_file()]
+    if os.path.lexists(root / RECORD):  # a link pointing nowhere too
+        patched.append(RECORD)
+    if patched:
+        raise ReleaseBlocked(
+            "The game folder holds a patch already (" + ", ".join(patched[:3]) + "). "
+            "Restore the original with the patch first: a release is made against "
+            "the original files."
+        )
+    files = tuple(
+        _unchanged(name, (root / name).stat().st_size, sha256_of(root / name)) for name in names
+    )
+    metadata = {
+        "engine": "pgmmv",
+        "name": project.config.name,
+        "source_lang": project.config.source_lang,
+        "target_lang": project.config.target_lang,
+        "fills": [
+            {"base": fill.base, "fill": f"fonts/fill-{index}.ttf"}
+            for index, fill in enumerate(fills)
+        ],
+        "images": pictures,
+    }
+    stream = io.BytesIO()
+    with ZipFile(stream, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("recipe.json", json.dumps(metadata, ensure_ascii=False))
+        for index, fill in enumerate(fills):
+            archive.writestr(f"fonts/fill-{index}.ttf", fill.fill)
+        if fills:
+            archive.writestr("font-license.txt", b"\n\n".join(sorted({f.license for f in fills})))
+        for path in sorted(project.strings_dir.glob("*.json")):
+            if path.name != IMAGES_STRINGS_FILE:
+                archive.write(path, f"strings/{path.name}")
+        for name in pictures:
+            archive.write(overlay / name.removeprefix(f"{IMAGES}/"), f"out/{name}")
+    patch = Patch(_title(project), files, recipe=stream.getvalue())
+    _rehearse(patch, root, work, token)
+    token.raise_if_cancelled()
+    return patch
+
+
 def _patch_contents(
     project: Project,
     adapter_factory: AdapterFactory | None,
@@ -530,6 +608,8 @@ def _patch_contents(
         return _unity_mount_patch(project, work)
     if engine == "kirikiri":
         return _kirikiri_patch(project, work, token), _game_program(project)
+    if engine == "pgmmv":
+        return _pgmmv_patch(project, work, token), _game_program(project)
     if is_rpgmaker(engine):
         from bokucho.engines.rpgmaker import RGSS_VARIANTS, sniff
 

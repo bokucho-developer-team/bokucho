@@ -22,6 +22,7 @@ def test_the_patcher_imports_only_its_runtime_compiler_and_compression() -> None
         "bokucho.engines.base",
         "bokucho.engines.kirikiri",
         "bokucho.engines.livemaker",
+        "bokucho.engines.pgmmv",
         "bokucho.engines.rpgmaker",
         "bokucho.engines.rpgmaker_scripts",
         "bokucho.project",

@@ -1,0 +1,240 @@
+"""Pixel Game Maker MV — the text resources in ``Resources/data/project.json``."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+from typing import Any
+
+from bokucho.application.contracts import (
+    CancellationToken,
+    NeverCancelled,
+    NullProgressSink,
+    ProgressEvent,
+    ProgressLevel,
+    ProgressSink,
+)
+from bokucho.application.errors import InvalidProject
+from bokucho.engines import pgmmv_crypto
+from bokucho.engines.base import EngineAdapter, unpacked_from, unpacked_stamp
+from bokucho.model import Context, TextUnit
+from bokucho.patcher.core import backup_path
+
+PROJECT = "Resources/data/project.json"
+INFO = "Resources/data/info.json"
+FONTS = "Resources/fonts"
+IMAGES = "Resources/img"
+SOURCE_FILE = "project.json"
+_PICTURES = (".png", ".jpg", ".jpeg", ".bmp")
+
+_NULL_PROGRESS = NullProgressSink()
+_NEVER_CANCELLED = NeverCancelled()
+
+
+def game_root(game_path: Path) -> Path:
+    """The folder holding ``Resources``: the game folder, its ``Resources``, or a file in it."""
+    path = Path(game_path)
+    folder = path if path.is_dir() else path.parent
+    for candidate in (folder, folder.parent):
+        if (candidate / PROJECT).is_file():
+            return candidate
+    raise InvalidProject(f"No Pixel Game Maker MV game here: {folder / PROJECT} is missing.")
+
+
+def resource_key(root: Path) -> bytes | None:
+    """The game's resource key, or None when ``info.json`` holds none."""
+    info = root / INFO
+    return pgmmv_crypto.game_key(info.read_bytes()) if info.is_file() else None
+
+
+def load_project(root: Path) -> tuple[dict[str, Any], bool]:
+    """``project.json`` as data, and whether the game keeps it encrypted."""
+    data = (root / PROJECT).read_bytes()
+    encrypted = pgmmv_crypto.is_encrypted(data)
+    plain = pgmmv_crypto.decrypt(data, resource_key(root)) if encrypted else data
+    try:
+        return json.loads(plain.decode("utf-8-sig")), encrypted
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise InvalidProject(f"{PROJECT} cannot be read: {exc}") from exc
+
+
+def dump_project(project: dict[str, Any], root: Path, encrypted: bool) -> bytes:
+    """``project`` as the game reads ``project.json``."""
+    plain = json.dumps(project, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return pgmmv_crypto.encrypt(plain, resource_key(root)) if encrypted else plain
+
+
+def leaves(items: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    """Every entry of an editor list, folders opened."""
+    for item in items:
+        if item.get("folder"):
+            yield from leaves(item.get("children") or [])
+        else:
+            yield item
+
+
+def main_locale(project: dict[str, Any]) -> str:
+    """The language the game shows its text resources in."""
+    info = project.get("gameInformation") or {}
+    return info.get("mainLanguage") or project.get("initialLocale") or "ja_JP"
+
+
+def font_settings(font: dict[str, Any], locale: str) -> dict[str, Any]:
+    """A font entry as the game draws it in ``locale``."""
+    return {**font, **(font.get("localeSettings") or {}).get(locale, {})}
+
+
+def font_files(project: dict[str, Any], locale: str) -> dict[int, str]:
+    """The file under the game root of each TrueType font; an image font draws only the
+    letters of its picture and has none."""
+    files = {}
+    for font in leaves(project.get("fontList") or []):
+        drawn = font_settings(font, locale)
+        if not drawn.get("imageFontFlag") and drawn.get("fontName"):
+            files[font["id"]] = f"{FONTS}/{drawn['fontName']}.ttf"
+    return files
+
+
+def original_pictures(folder: Path) -> list[tuple[str, Path]]:
+    """Each picture under ``folder`` by its path from there, read from the original a patch
+    replaced when there is one."""
+    pictures = []
+    for path in sorted(folder.rglob("*")):
+        if path.is_file() and path.suffix.lower() in _PICTURES:
+            backup = backup_path(path)
+            pictures.append(
+                (path.relative_to(folder).as_posix(), backup if backup.is_file() else path)
+            )
+    return pictures
+
+
+def _unpack_picture(source: Path, target: Path, key: bytes | None) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(pgmmv_crypto.decrypt(source.read_bytes(), key))
+
+
+class PgmmvAdapter(EngineAdapter):
+    """Adapter for Pixel Game Maker MV games, encrypted or not."""
+
+    name = "pgmmv"
+
+    @classmethod
+    def game_root(cls, game_path: Path) -> Path | None:
+        """``None``: the image track reads the game's pictures decrypted."""
+        return None
+
+    @classmethod
+    def packed_archive(cls, game_path: Path) -> Path:
+        """The picture folder, whose name the decrypted pictures' folder takes."""
+        return game_root(game_path) / IMAGES
+
+    @classmethod
+    def unpack_images(
+        cls,
+        game_path: Path,
+        destination: Path,
+        sink: ProgressSink = _NULL_PROGRESS,
+        token: CancellationToken = _NEVER_CANCELLED,
+        *,
+        image_folders: Sequence[str] | None = None,
+        skip_images: Sequence[str] = (),
+    ) -> None:
+        """Write every picture of ``Resources/img``, decrypted, to ``destination``.
+
+        A game keeps all its pictures there, so ``image_folders`` and ``skip_images`` are
+        ignored.
+        """
+        del image_folders, skip_images
+        root = game_root(game_path)
+        pictures = original_pictures(root / IMAGES)
+        listed = [(name, path.stat().st_size, path.stat().st_mtime_ns) for name, path in pictures]
+        stamp = hashlib.sha256(json.dumps(listed).encode()).hexdigest()
+        if unpacked_from(destination, stamp):
+            return
+        key = resource_key(root)
+        staging = destination.with_name(f"{destination.name}.partial")
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True)
+        for index, (name, path) in enumerate(pictures, start=1):
+            token.raise_if_cancelled()
+            total = len(pictures)
+            event = ProgressEvent(
+                "engine.unpack", index, total, "engine.unpack.progress", detail=name
+            )
+            try:
+                _unpack_picture(path, staging / name, key)
+            except (OSError, ValueError) as exc:
+                event = ProgressEvent(
+                    "engine.unpack",
+                    index,
+                    total,
+                    "engine.unpack.entry.skipped",
+                    level=ProgressLevel.WARNING,
+                    detail=f"{name}: {exc}",
+                )
+            sink.publish(event)
+        if destination.exists():
+            shutil.rmtree(destination)
+        staging.replace(destination)
+        unpacked_stamp(destination).write_text(stamp, encoding="ascii")
+
+    def extract(
+        self,
+        game_path: Path,
+        sink: ProgressSink = _NULL_PROGRESS,
+        token: CancellationToken = _NEVER_CANCELLED,
+    ) -> list[TextUnit]:
+        del sink
+        project, _ = load_project(game_root(game_path))
+        token.raise_if_cancelled()
+        locale = main_locale(project)
+        fonts = font_files(project, locale)
+        units = []
+        for entry in leaves(project.get("textList") or []):
+            text = (entry.get("text") or {}).get(locale)
+            if not isinstance(text, str) or not text:
+                continue
+            ref = {"file": SOURCE_FILE, "text": entry["id"], "locale": locale}
+            if font := fonts.get(entry.get("fontId", -1)):
+                ref["font"] = font
+            units.append(
+                TextUnit(
+                    id=f"text:{entry['id']}",
+                    source=text,
+                    context=Context(scene=entry.get("name") or None),
+                    engine_ref=ref,
+                )
+            )
+        if not units:
+            raise InvalidProject(f"{PROJECT} holds no text resource in {locale}.")
+        return units
+
+    def inject(
+        self,
+        units: list[TextUnit],
+        game_path: Path,
+        out_path: Path,
+        sink: ProgressSink = _NULL_PROGRESS,
+        token: CancellationToken = _NEVER_CANCELLED,
+    ) -> None:
+        del sink
+        root = game_root(game_path)
+        project, encrypted = load_project(root)
+        token.raise_if_cancelled()
+        translated = {
+            (unit.engine_ref.get("text"), unit.engine_ref.get("locale")): unit.target
+            for unit in units
+            if unit.target and unit.engine_ref.get("file") == SOURCE_FILE
+        }
+        for entry in leaves(project.get("textList") or []):
+            texts = entry.get("text") or {}
+            for locale in texts:
+                target = translated.get((entry.get("id"), locale))
+                if target is not None:
+                    texts[locale] = target
+        out = Path(out_path) / PROJECT
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(dump_project(project, root, encrypted))

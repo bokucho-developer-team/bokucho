@@ -313,7 +313,12 @@ def plan_font_fill(texts: Iterable[str], game_root: Path, scripts: bytes | None)
     if found is None:
         return None
     path, face = found
-    where = path.relative_to(game_root).as_posix()
+    return fill_face(path, face, path.relative_to(game_root).as_posix(), texts)
+
+
+def fill_face(path: Path, face: int, where: str, texts: Iterable[str]) -> FontFill | None:
+    """What a patch carries to draw ``texts`` in face ``face`` of the game font at ``path``,
+    named ``where`` from the game root; None when nothing is."""
     with TTFont(path, fontNumber=face) as base:
         if "glyf" not in base:
             _log.warning("Font fill skipped: %s has CFF outlines; Bokucho adds to TrueType.", where)

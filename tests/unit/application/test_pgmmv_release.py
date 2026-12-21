@@ -1,0 +1,189 @@
+"""Releasing a Pixel Game Maker MV game: a recipe the player's patcher compiles in place."""
+
+from __future__ import annotations
+
+import io
+import json
+import shutil
+from pathlib import Path
+from zipfile import ZipFile
+
+import pytest
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib import TTFont
+
+from bokucho.application import rgss_font
+from bokucho.application.assets import save_image_units
+from bokucho.application.errors import ReleaseBlocked
+from bokucho.application.projects import extract_text, resolve_game_root, unpack_game_images
+from bokucho.application.release import release_patcher
+from bokucho.engines import pgmmv_crypto
+from bokucho.engines.pgmmv import IMAGES, PROJECT
+from bokucho.infrastructure.factories import make_engine_adapter
+from bokucho.model import StringFile, TextUnit
+from bokucho.patcher import core
+from bokucho.patcher.payload import read_patch
+from bokucho.project import Project
+
+FONT = "Resources/fonts/Maru.ttf"
+GAME = {
+    "gameInformation": {"mainLanguage": "ja_JP"},
+    "fontList": [
+        {"id": 1, "folder": False, "imageFontFlag": True, "fontName": ""},
+        {"id": 2, "folder": False, "imageFontFlag": False, "fontName": "Maru"},
+    ],
+    "textList": [
+        {"id": 2, "fontId": 2, "text": {"ja_JP": "Hello\nthere"}, "folder": False},
+        {"id": 3, "fontId": 1, "text": {"ja_JP": "Score"}, "folder": False},
+    ],
+}
+
+
+def _texts(path: Path) -> list[str]:
+    project = json.loads(pgmmv_crypto.decrypt(path.read_bytes(), b"GameResourceKey17"))
+    return [entry["text"]["ja_JP"] for entry in project["textList"]]
+
+
+def _square_font(path: Path, family: str, characters: str) -> None:
+    glyphs = [".notdef", *(f"u{ord(c):04X}" for c in characters)]
+    pen = TTGlyphPen(None)
+    pen.moveTo((0, 0))
+    pen.lineTo((0, 800))
+    pen.lineTo((800, 800))
+    pen.lineTo((800, 0))
+    pen.closePath()
+    builder = FontBuilder(1000, isTTF=True)
+    builder.setupGlyphOrder(glyphs)
+    builder.setupCharacterMap({ord(c): f"u{ord(c):04X}" for c in characters})
+    builder.setupGlyf({glyph: pen.glyph() for glyph in glyphs})
+    builder.setupHorizontalMetrics({glyph: (1000, 0) for glyph in glyphs})
+    builder.setupHorizontalHeader(ascent=800, descent=-200)
+    builder.setupNameTable({"familyName": family, "styleName": "Regular"})
+    builder.setupOS2()
+    builder.setupPost()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    builder.save(str(path))
+
+
+@pytest.fixture
+def released(tmp_path, new_project, monkeypatch, pgmmv_game):
+    """A game whose Maru font maps 日本, a donor mapping 日本檔, and the game's patch."""
+    game = pgmmv_game(tmp_path / "game", GAME)
+    _square_font(game / FONT, "Maru", "日本")
+    _square_font(tmp_path / "donors" / "n.ttf", "Noto Sans TC", "日本檔")
+    monkeypatch.setattr(rgss_font, "donor_dirs", lambda: [tmp_path / "donors"])
+    project = new_project(engine="pgmmv", source_lang="en")
+    engine = project.config.engine.model_copy(update={"game_path": str(game)})
+    project.save_config(project.config.model_copy(update={"engine": engine}))
+    project = Project.load(project.root)
+    extract_text(project, make_engine_adapter(project))
+    for strings in project.load_string_files():
+        for unit in strings.units:
+            unit.target = {"text:2": "日本\n檔案", "text:3": "分數"}[unit.id]
+        project.save_string_file(strings, f"{strings.source_file}.json")
+    stub = tmp_path / "stub.exe"
+    stub.write_bytes(b"MZ patcher")
+    return project, game, stub
+
+
+def _release(project, stub):
+    built = release_patcher(project, make_engine_adapter, project.root / "dist", stub)
+    return read_patch(built.executable.read_bytes())
+
+
+def test_the_patch_carries_translations_and_a_fill_but_no_game_file(released):
+    project, game, stub = released
+    before = {p: p.read_bytes() for p in game.rglob("*") if p.is_file()}
+    patch = _release(project, stub)
+    assert [f.name for f in patch.files] == [PROJECT, FONT]
+    with ZipFile(io.BytesIO(patch.recipe)) as recipe:
+        names = sorted(recipe.namelist())
+        meta = json.loads(recipe.read("recipe.json"))
+    assert names == [
+        "font-license.txt",
+        "fonts/fill-0.ttf",
+        "recipe.json",
+        "strings/project.json.json",
+    ]
+    assert meta["engine"] == "pgmmv"
+    assert meta["fills"] == [{"base": FONT, "fill": "fonts/fill-0.ttf"}]
+    assert {p: p.read_bytes() for p in game.rglob("*") if p.is_file()} == before
+
+
+def test_the_applied_patch_translates_fills_and_restores(released, tmp_path):
+    project, game, stub = released
+    patch = _release(project, stub)
+    player = tmp_path / "player"
+    shutil.copytree(game, player)
+    core.apply(player, patch)
+    assert _texts(player / PROJECT) == ["日本\n檔案", "分數"]
+    assert pgmmv_crypto.is_encrypted((player / PROJECT).read_bytes())
+    assert ord("檔") in TTFont(player / FONT).getBestCmap()
+    core.restore(player, patch)
+    assert (player / PROJECT).read_bytes() == (game / PROJECT).read_bytes()
+    assert (player / FONT).read_bytes() == (game / FONT).read_bytes()
+
+
+def test_a_game_carrying_a_patch_is_not_released_from(released):
+    project, game, stub = released
+    shutil.copyfile(game / PROJECT, game / f"{PROJECT}.bak")
+    with pytest.raises(ReleaseBlocked, match="holds a patch already"):
+        _release(project, stub)
+
+
+def test_a_font_the_game_does_not_ship_is_not_filled(released):
+    project, game, stub = released
+    (game / FONT).unlink()
+    patch = _release(project, stub)
+    assert [f.name for f in patch.files] == [PROJECT]
+
+
+KEY = b"GameResourceKey17"
+NAME_PLATE = f"{IMAGES}/ui/name.png"
+
+
+def _with_a_translated_picture(project, game) -> None:
+    """The game's encrypted name plate, read on the image track and lettered in out/."""
+    (game / NAME_PLATE).parent.mkdir(parents=True)
+    (game / NAME_PLATE).write_bytes(pgmmv_crypto.encrypt(b"original plate", KEY))
+    unit = TextUnit(id="img:ui/name.png", source="Elle", target="艾露", kind="image")
+    unit.engine_ref = {"image": "ui/name.png", "format": "PNG"}
+    save_image_units(project, StringFile(source_file="images", units=[unit]))
+    (project.root / "out" / "ui").mkdir(parents=True)
+    (project.root / "out" / "ui" / "name.png").write_bytes(b"lettered plate")
+
+
+def test_the_image_track_reads_the_pictures_decrypted(released):
+    project, game, _ = released
+    _with_a_translated_picture(project, game)
+    unpack_game_images(project)
+    root = resolve_game_root(project)
+    assert root == project.root / "unpacked" / "img"
+    assert (root / "ui" / "name.png").read_bytes() == b"original plate"
+
+
+def test_a_translated_picture_is_applied_encrypted_and_restored(released, tmp_path):
+    project, game, stub = released
+    _with_a_translated_picture(project, game)
+    patch = _release(project, stub)
+    assert [f.name for f in patch.files] == [PROJECT, FONT, NAME_PLATE]
+    with ZipFile(io.BytesIO(patch.recipe)) as recipe:
+        assert f"out/{NAME_PLATE}" in recipe.namelist()
+        assert "strings/images.json" not in recipe.namelist()
+    player = tmp_path / "player"
+    shutil.copytree(game, player)
+    core.apply(player, patch)
+    applied = (player / NAME_PLATE).read_bytes()
+    assert pgmmv_crypto.is_encrypted(applied)
+    assert pgmmv_crypto.decrypt(applied, KEY) == b"lettered plate"
+    core.restore(player, patch)
+    assert (player / NAME_PLATE).read_bytes() == (game / NAME_PLATE).read_bytes()
+
+
+def test_a_picture_the_game_does_not_hold_is_not_released(released):
+    project, game, stub = released
+    _with_a_translated_picture(project, game)
+    (game / NAME_PLATE).unlink()
+    with pytest.raises(ReleaseBlocked, match="no picture named"):
+        _release(project, stub)

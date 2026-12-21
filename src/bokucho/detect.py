@@ -146,6 +146,19 @@ SIGNATURES: tuple[Signature, ...] = (
         ),
     ),
     Signature(
+        engine="pgmmv",
+        label="Pixel Game Maker MV",
+        supported=True,
+        hint=(
+            'Supported — set [engine] type = "pgmmv" and point game_path at the game '
+            "folder holding Resources."
+        ),
+        patterns=(
+            ("Resources/data/project.json", 0.9),
+            ("Resources/data/info.json", 0.8),
+        ),
+    ),
+    Signature(
         engine="unity",
         label="Unity",
         supported=True,

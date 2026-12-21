@@ -41,6 +41,7 @@ UNITY_FONTS_DIR = ROOT / "unity-fonts"
 
 HIDDEN_IMPORTS = (
     "bokucho.engines.livemaker",
+    "bokucho.engines.pgmmv",
     "bokucho.engines.renpy",
     "bokucho.engines.rpgmaker",
     "bokucho.engines.rpgmaker_marshal",
