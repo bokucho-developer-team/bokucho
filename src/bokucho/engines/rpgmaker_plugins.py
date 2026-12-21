@@ -10,15 +10,144 @@ from pathlib import Path
 from typing import Any
 
 from bokucho.engines.rpgmaker import RpgMakerWriteError, Slot
-from bokucho.engines.rpgmaker_language import _ParameterSlot, load_registry
+from bokucho.engines.rpgmaker_language import _NOTE_TAG, _NoteSlot, _ParameterSlot, load_registry
 
 PLUGIN_TEXT = "PluginText"
-_TEXT_TABLES = {"UskMiraTerms": "TERMS", "UskMiraStatusEX": "TEXT_ACTION_STATE"}
+_TEXT_TABLES = {
+    "UskMiraTerms": ("TERMS",),
+    "UskMiraStatusEX": ("TEXT_ACTION_STATE",),
+    "UskMiraCoordinate": ("TEXT_WEAR", "TEXT_LEGCOLOR"),
+}
+_DISPLAY_PLUGINS = {"SceneCustomMenuEx", "UskBattleWindowEx", "UskMiraStatusEX"}
+_CONSTANT = re.compile(r'^\s*const (TEXT_\w+)\s*=\s*("(?:[^"\\\n]|\\.)+");?\s*$', re.M)
 _LITERAL = re.compile(r'^\s*(\w+)\s*:\s*("(?:[^"\\]|\\.)*")\s*,?\s*(?://.*)?$', re.M)
 _ID = re.compile(r"[\w.-]+", re.ASCII)
 _SPEAKER = re.compile(r"(\s*:name\[)([^,\]\\]+)([,\]].*)", re.I)
 _CODE = re.compile(r"\\[a-zA-Z]+(?:\[[^\]]*\])?")
 _RETURN_LABEL = re.compile(r'(?:\breturn\s+|\+\s*)"((?:[^"\\\n]|\\.)*)"')
+
+
+_STRING = re.compile(r'"(?:[^"\\\r\n]|\\.)*"')
+_DISPLAY_LINE = re.compile(
+    r'(?:USKLOG\.addLog\(""\)|ES\.sv\(\d+,\s*""(?: \+ decoStr \+ matStr)?\)'
+    r'|let type = ES\.v\(\d+\) \? "" : ""'
+    r'|(?:if\s*\([^;{}"]+\)\s*)?(?:(?:let|const)\s+)?(?:str2?|text|decoStr|matStr)'
+    r'\s*\+?=\s*(?:str\s*\+\s*)?""(?:\s*\+\s*(?:id|str)\s*\+\s*"")?);?'
+)
+_DISPLAY_NOTES = {
+    "Items": {"cond", "honorEffect", "skillNameVisible"},
+    "Skills": {"skillNameVisible"},
+    "Armors": {"special", "eroSpecial"},
+}
+_LOG_CALL = re.compile(
+    r'\s*USKLOG\.addLog\(\s*[A-Za-z_]\w*\s*\+\s*("[^"\\\r\n]*")'
+    r'\s*\+\s*[A-Za-z_]\w*\s*\+\s*("[^"\\\r\n]*")\s*\);?\s*'
+)
+_FORCED_LOG = re.compile(r'^\s*USKLOG\.forcedAddLog\(("(?:[^"\\]|\\.)+")\);?\s*$', re.M)
+_STATUS_BLOCK = re.compile(
+    r"^([ \t]*)const (TEXT_(?:PROFILE|PROVOKE|ONANI|SEX|TENTACLE|ORGASM(?:_AGAIN|_MORE|_LOG)?"
+    r"|RELEASE|ENEMY_WEARBREAK|ENEMY_WEARTAKEOFF|ENEMY_EJECT))\s*=\s*[\[{](.*?)^\1[\]}];",
+    re.M | re.S,
+)
+_STATUS_VALUE = re.compile(
+    r'^[ \t]*(?:(?:"\w+"|\w+)\s*:\s*)?("(?:[^"\\\r\n]|\\.)+")[ \t]*,?[ \t]*(?://.*)?$', re.M
+)
+_TRAIT_LINE = re.compile(
+    r"(?:else\s+)?(?:if\s*\([^;{}]*\)\s*)?"
+    r"(exParamList|eroParamList|elementList|specialList|resistList)\.(?:push|unshift)\((.+)\);"
+)
+_TRAIT_VALUE = re.compile(
+    rf"({_STRING.pattern})(?:\s*\+\s*(?:\w+|Math\.abs\(\w+\)|data\.name)"
+    rf"(?:\s*\+\s*({_STRING.pattern}))?)?"
+)
+
+
+def display_notes(stem: str, record: dict) -> Iterator[Slot]:
+    fields = _DISPLAY_NOTES.get(stem)
+    note = record.get("note")
+    if fields and isinstance(note, str):
+        for tag, text in dict(_NOTE_TAG.findall(note)).items():
+            if tag in fields and re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
+                yield _NoteSlot(
+                    f"{record.get('id')}:note:{tag}", "term", text,
+                    container=record, key="note", tag=tag,
+                )
+
+
+@dataclass(kw_only=True)
+class _LiteralSlot(Slot):
+    position: int
+
+    def write(self, target: str) -> None:
+        line = self.container[self.key]
+        literal = list(_STRING.finditer(line))[self.position]
+        if json.loads(literal[0]) != self.text:
+            raise RpgMakerWriteError(f"Stale message: {self.address}")
+        super().write(line[:literal.start()] + json.dumps(target) + line[literal.end():])
+
+
+def _event_literals(params: list, address: str) -> Iterator[Slot]:
+    line = params[0]
+    shape = _STRING.sub('""', line).split("//", 1)[0].strip()
+    if not _DISPLAY_LINE.fullmatch(shape):
+        return
+    count = shape.count('""')
+    for i, literal in enumerate(_STRING.finditer(line)):
+        if i >= count:
+            break
+        try:
+            text = json.loads(literal[0])
+        except ValueError:
+            continue
+        if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
+            yield _LiteralSlot(
+                f"{address}:literal:{i}", "dialogue", text, container=params, key=0, position=i
+            )
+
+
+@dataclass(kw_only=True)
+class _LogSlot(Slot):
+    call: re.Match[str]
+
+    def write(self, target: str) -> None:
+        match = self.call
+        if not target.startswith("%1") or re.findall(r"%\d+", target) != ["%1", "%2"]:
+            raise RpgMakerWriteError(f"{self.address}: expected %1 followed by %2")
+        first, last = target[2:].split("%2")
+        line = match.string
+        super().write(
+            line[:match.start(1)] + json.dumps(first) + line[match.end(1):match.start(2)]
+            + json.dumps(last) + line[match.end(2):]
+        )
+
+
+def common_event_text(commands: list[dict], address: str) -> Iterator[Slot]:
+    """Display text in MZ common event metadata and battle messages."""
+    header = True
+    notice = None
+    for i, command in enumerate(commands):
+        code = command.get("code")
+        header = header and code == (108 if i == 0 else 408)
+        params = command.get("parameters")
+        if not isinstance(params, list) or not params or not isinstance(params[0], str):
+            continue
+        if header:
+            # Only the initial comment block becomes metadata; the last tag wins.
+            for tag, value in _NOTE_TAG.findall(params[0]):
+                if tag == "eventNotice":
+                    notice = _NoteSlot(
+                        f"{address}:c{i}:eventNotice", "dialogue", value,
+                        container=params, key=0, tag=tag,
+                    )
+        elif code in (355, 655) and (match := _LOG_CALL.fullmatch(params[0])):
+            text = f"%1{json.loads(match[1])}%2{json.loads(match[2])}"
+            yield _LogSlot(
+                f"{address}:c{i}:addLog", "dialogue", text, container=params, key=0, call=match
+            )
+        elif code in (355, 655):
+            yield from _event_literals(params, f"{address}:c{i}")
+    if notice and notice.text.strip():
+        yield notice
 
 
 def _array(value: str) -> list[str]:
@@ -104,20 +233,100 @@ def _messages(
             )
 
 
+def _status_text(source: str, name: str) -> Iterator[Slot]:
+    age = re.search(rf'^[ \t]*const old = ({_STRING.pattern}) \+ TEXT_PROFILE\.old;', source, re.M)
+    if age:
+        yield Slot(
+            f"{name}:TEXT_PROFILE:age", "term", json.loads(age[1]),
+            key="age", tags=(name, "profile"),
+        )
+    for _, block, body in _STATUS_BLOCK.findall(source):
+        route = "profile" if block == "TEXT_PROFILE" else "display"
+        for i, literal in enumerate(dict.fromkeys(_STATUS_VALUE.findall(body))):
+            text = json.loads(literal)
+            if block == "TEXT_RELEASE" and text in {"無し", "主人公クラス"}:
+                continue
+            if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
+                key = f"{block}:{i}"
+                yield Slot(f"{name}:{key}", "term", text, key=key, tags=(name, route))
+
+
+def _equipment_traits(source: str) -> Iterator[tuple[str, str]]:
+    groups: dict[str, dict[str, None]] = {}
+    bonus = ""
+    for line in source.splitlines():
+        line = line.strip()
+        if bonus:
+            if line == "elementList.push(text);":
+                bonus = ""
+            elif suffix := re.fullmatch(rf"text = text \+ ({_STRING.pattern});", line):
+                groups.setdefault("elementBonus", {})[bonus + json.loads(suffix[1])] = None
+        if match := _TRAIT_LINE.fullmatch(line):
+            group, expression = match.groups()
+        elif line.startswith("const text = ") and " + name + " in line:
+            group, expression = "addStateList", line.removeprefix("const text = ").removesuffix(";")
+        elif line.startswith("let text = ") and " + data.name + " in line:
+            group, expression = "elementBonus", line.removeprefix("let text = ").removesuffix(";")
+        else:
+            continue
+        value = _TRAIT_VALUE.fullmatch(expression)
+        if not value:
+            continue
+        text = json.loads(value[1])
+        if value[1] != expression:
+            text += "%1" + (json.loads(value[2]) if value[2] else "")
+        if group != "resistList" and not text.startswith(r"\C[16]▶"):
+            continue
+        if not re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
+            continue
+        if group == "elementBonus":
+            bonus = text
+        else:
+            groups.setdefault(group, {})[text] = None
+    for group, values in groups.items():
+        for i, text in enumerate(values):
+            yield f"{group}:{i}", text
+
+
 def _terms(data: Path, name: str) -> Iterator[Slot]:
     file = data.parent / "js" / "plugins" / f"{name}.js"
     if not file.is_file() or not file.resolve().is_relative_to(data.parent.resolve()):
         return
     source = file.read_text(encoding="utf-8-sig")
-    block = re.search(
-        rf"\bconst\s+{_TEXT_TABLES[name]}\s*=\s*\{{(.*?)^\s*\}};", source, re.S | re.M
-    )
-    if not block:
+    if name in _DISPLAY_PLUGINS:
+        if name == "UskMiraStatusEX":
+            yield from _status_text(source, name)
+        if name == "SceneCustomMenuEx":
+            for key, text in _equipment_traits(source):
+                yield Slot(f"{name}:{key}", "term", text, key=key, tags=(name, "traits"))
+        labels = dict(_CONSTANT.findall(source))
+        for block, body in re.findall(
+            r"const (TEXT_(?:PREG_EFFECT|SP|ITEM|SKILL))\s*=\s*\{(.*?)^\s*\};", source, re.M | re.S
+        ):
+            labels.update((f"{block}:{k}", v) for k, v in _LITERAL.findall(body))
+        for key, literal in labels.items():
+            text = json.loads(literal)
+            if len(text) > 1 and re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
+                yield Slot(f"{name}:{key}", "term", text, key=key, tags=(name, "display"))
+        if name not in _TEXT_TABLES:
+            return
+    if name == "UskUniqueLog":
+        for index, literal in enumerate(_FORCED_LOG.findall(source)):
+            yield Slot(
+                f"{name}:forcedAddLog:{index}", "term", json.loads(literal), key=index, tags=(name,)
+            )
         return
-    table = {key: json.loads(value) for key, value in _LITERAL.findall(block[1])}
-    for key, text in table.items():
-        if text:
-            yield Slot(f"{name}:{key}", "term", text, container=table, key=key, tags=(name,))
+    for table_name in _TEXT_TABLES[name]:
+        block = re.search(
+            rf"\bconst\s+{table_name}\s*=\s*\{{(.*?)^\s*\}};", source, re.S | re.M
+        )
+        if not block:
+            continue
+        prefix = f"{table_name}:" if len(_TEXT_TABLES[name]) > 1 else ""
+        table = {prefix + key: json.loads(value) for key, value in _LITERAL.findall(block[1])}
+        for key, text in table.items():
+            if text:
+                yield Slot(f"{name}:{key}", "term", text, container=table, key=key, tags=(name,))
 
 
 def _labels(value: Any, path: tuple = ()) -> Iterator[tuple[tuple, str]]:
@@ -206,7 +415,7 @@ def plugin_text(
         name = plugin.get("name")
         params = plugin.get("parameters") or {}
         try:
-            if name in _TEXT_TABLES:
+            if name in _TEXT_TABLES or name in _DISPLAY_PLUGINS or name == "UskUniqueLog":
                 yield from _terms(data, name)
             elif name in {"ExternMessage", "UskCsvLoader"}:
                 yield from _messages(data, name, params, on_error)
@@ -239,7 +448,9 @@ def plugin_script(data: Path, targets: dict[str, tuple[str, str]]) -> str:
             params = slot.container
             parameters.setdefault((name, slot.key), (params, params[slot.key]))
             slot.write(target)
-        elif name in _TEXT_TABLES:
+        elif name in _DISPLAY_PLUGINS and len(slot.tags) == 2:
+            changes.setdefault(slot.tags[1], []).append([name, source, target])
+        elif name in _TEXT_TABLES or name == "UskUniqueLog":
             changes.setdefault(name, []).append([slot.key, source, target])
         else:
             if ("\n" in target or "\r" in target or target.lstrip().startswith(":")

@@ -120,7 +120,10 @@ def _changes(stem: str, units: dict[str, TextUnit], payload: Any, variant) -> li
         else:
             cells = [(slot.container, slot.key)]
         previous = [parent[key] for parent, key in cells]
-        slot.write(unit.target)
+        try:
+            slot.write(unit.target)
+        except RpgMakerWriteError as exc:
+            raise InvalidProject(str(exc)) from exc
         changes = [
             {"path": [*locations[id(parent)], key], "source": source, "target": parent[key]}
             for (parent, key), source in zip(cells, previous, strict=True)

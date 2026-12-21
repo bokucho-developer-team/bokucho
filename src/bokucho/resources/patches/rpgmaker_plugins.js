@@ -32,7 +32,52 @@
         });
     }
 
+    function translateDisplay(owner, method, entries) {
+        var original = owner[method];
+        if (!original || !entries.length) return;
+        var rules = entries.map(function (entry) {
+            var parts = entry[1].split(/%\d+/);
+            var escaped = parts.map(function (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); });
+            var pattern = escaped.join("([^\\r\\n]{1,80}?)");
+            if (method === "drawTrait") pattern = "^" + pattern + "$";
+            return [new RegExp(pattern), entry[2]];
+        });
+        owner[method] = function (value) {
+            if (typeof value === "string") {
+                rules.forEach(function (rule) {
+                    value = value.replace(rule[0], function () {
+                        var groups = arguments;
+                        return rule[1].replace(/%(\d+)/g, function (token, n) {
+                            return n < groups.length - 2 ? groups[n] : token;
+                        });
+                    });
+                });
+                arguments[0] = value;
+            }
+            return original.apply(this, arguments);
+        };
+    }
+
     window.addEventListener("load", function () {
+        if (text.traits && typeof Window_CustomMenu !== "undefined") {
+            // Prefer the explicit positive sign over a placeholder that also matches signed values.
+            text.traits.sort(function (a, b) { return b[1].length - a[1].length; });
+            translateDisplay(Window_CustomMenu.prototype, "drawTrait", text.traits);
+        }
+        if (text.display || text.profile) {
+            var display = text.display || [];
+            var labels = display.filter(function (e) { return e[0] !== "UskMiraStatusEX"; })
+                .concat(text.profile || []);
+            if (typeof Window_Base !== "undefined") {
+                translateDisplay(Window_Base.prototype, "drawText", labels);
+                translateDisplay(Window_Base.prototype, "createTextState", labels);
+            }
+            if (typeof USKLOG !== "undefined") {
+                translateDisplay(USKLOG, "forcedAddLog", display.filter(function (e) {
+                    return e[0] !== "SceneCustomMenuEx";
+                }));
+            }
+        }
         if (text.UskMiraTerms && typeof USKTERMS !== "undefined") {
             // Other plugins read the original terms during boot before any scene displays them.
             var start = Scene_Boot.prototype.start;
@@ -44,12 +89,41 @@
                 return result;
             };
         }
+        if (text.UskMiraCoordinate && typeof MIRA !== "undefined") {
+            var dresserLabel = function (prefix, value) {
+                var match = text.UskMiraCoordinate.find(function (entry) {
+                    return entry[0].indexOf(prefix) === 0 && entry[1] === value;
+                });
+                return match ? match[2] : value;
+            };
+            var list = MIRA.dresserList;
+            if (list) MIRA.dresserList = function () {
+                var rows = list.apply(this, arguments);
+                rows.forEach(function (row) {
+                    row.name = dresserLabel("TEXT_WEAR:", row.name);
+                });
+                return rows;
+            };
+            var current = MIRA.textCurrentDresser;
+            if (current) MIRA.textCurrentDresser = function (row) {
+                var value = current.apply(this, arguments);
+                return row.isVariable ? dresserLabel("TEXT_LEGCOLOR:", value) : value;
+            };
+        }
         if (text.UskMiraStatusEX && typeof MIRA !== "undefined" && MIRA.getTextAction) {
             var action = MIRA.getTextAction;
             MIRA.getTextAction = function () {
                 var original = action.apply(this, arguments);
                 var match = text.UskMiraStatusEX.find(function (entry) { return entry[1] === original; });
                 return match ? match[2] : original;
+            };
+        }
+        if (text.UskUniqueLog && typeof USKLOG !== "undefined" && USKLOG.forcedAddLog) {
+            var log = USKLOG.forcedAddLog;
+            USKLOG.forcedAddLog = function (message) {
+                var match = text.UskUniqueLog.find(function (entry) { return entry[1] === message; });
+                if (match) arguments[0] = match[2];
+                return log.apply(this, arguments);
             };
         }
         if (text.ExternMessage && typeof $externMessage !== "undefined") {

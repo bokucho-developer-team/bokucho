@@ -360,15 +360,18 @@ def system_names(
 
 def _event_slots(entries: Any, variant: Variant, key: str) -> list[Slot]:
     """Slots from a list of records that each hold command lists."""
+    from bokucho.engines.rpgmaker_plugins import common_event_text
+
     slots: list[Slot] = []
     for entry in entries or []:
         if not entry:
             continue
         entry_id = entry.get("id")
         if key == "list":
-            slots.extend(
-                command_slots(entry.get("list") or [], f"ev{entry_id}", variant)
-            )
+            commands = entry.get("list") or []
+            slots.extend(command_slots(commands, f"ev{entry_id}", variant))
+            if variant is Variant.MZ:
+                slots.extend(common_event_text(commands, f"ev{entry_id}"))
             continue
         for page_index, page in enumerate(entry.get("pages") or []):
             slots.extend(
@@ -379,8 +382,11 @@ def _event_slots(entries: Any, variant: Variant, key: str) -> list[Slot]:
     return slots
 
 
-def _database_slots(records: Any, fields: tuple[str, ...], variant: Variant) -> list[Slot]:
+def _database_slots(
+    records: Any, fields: tuple[str, ...], variant: Variant, stem: str
+) -> list[Slot]:
     from bokucho.engines.rpgmaker_language import note_slots
+    from bokucho.engines.rpgmaker_plugins import display_notes
 
     slots: list[Slot] = []
     for record in records or []:
@@ -401,6 +407,8 @@ def _database_slots(records: Any, fields: tuple[str, ...], variant: Variant) -> 
         if variant not in RGSS_VARIANTS:
             localized_fields = (*fields, "message3", "message4") if "message1" in fields else fields
             slots.extend(note_slots(record, localized_fields))
+        if variant is Variant.MZ:
+            slots.extend(display_notes(stem, record))
     return slots
 
 
@@ -455,7 +463,7 @@ def file_slots(stem: str, payload: Any, variant: Variant) -> list[Slot]:
     if stem == "System":
         return _system_slots(payload, variant)
     fields = database_fields(stem, variant)
-    return _database_slots(payload, fields, variant) if fields else []
+    return _database_slots(payload, fields, variant, stem) if fields else []
 
 
 _SCRIPTS = "Scripts"

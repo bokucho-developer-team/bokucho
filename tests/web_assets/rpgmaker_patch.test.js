@@ -30,6 +30,88 @@ test("MZ boot reads original plugin terms before the first scene uses translatio
   expect(terms).toEqual({ menu: "選單", title: "Custom title" });
 });
 
+test("MZ dresser labels preserve switch and variable IDs and read the current color", () => {
+  const overlay = readFileSync(
+    new URL("../../src/bokucho/resources/patches/rpgmaker_plugins.js", import.meta.url), "utf8",
+  );
+  const mira = {
+    color: "白",
+    dresserList() {
+      return [{ name: "ジャケット", id: 236 }, { name: "ソックス", id: 236, isVariable: true }];
+    },
+    textCurrentDresser(row) { return row.isVariable ? this.color : "ON"; },
+  };
+  const context = { MIRA: mira, window: { addEventListener(_, run) { run(); } } };
+  const changes = { UskMiraCoordinate: [
+    ["TEXT_WEAR:jacket", "ジャケット", "外套"], ["TEXT_WEAR:leg", "ソックス", "襪子"],
+    ["TEXT_LEGCOLOR:white", "白", "白色"], ["TEXT_LEGCOLOR:black", "黒", "黑色"],
+  ] };
+  runInNewContext(overlay.replace("__BOKUCHO_PLUGIN_TEXT__", JSON.stringify(changes)), context);
+  const rows = mira.dresserList();
+  expect(rows).toEqual([{ name: "外套", id: 236 }, { name: "襪子", id: 236, isVariable: true }]);
+  expect(mira.textCurrentDresser(rows[0])).toBe("ON");
+  expect(mira.textCurrentDresser(rows[1])).toBe("白色");
+  mira.color = "黒";
+  expect(mira.textCurrentDresser(rows[1])).toBe("黑色");
+  mira.color = "custom";
+  expect(mira.textCurrentDresser(rows[1])).toBe("custom");
+});
+
+test("MZ display translations keep log values, control codes and drawing arguments", () => {
+  const overlay = readFileSync(
+    new URL("../../src/bokucho/resources/patches/rpgmaker_plugins.js", import.meta.url), "utf8",
+  );
+  class Window {
+    drawText(text, x) { return [text, x]; }
+  }
+  const context = {
+    Window_Base: Window,
+    USKLOG: { forcedAddLog(text, type) { return [text, type]; } },
+    window: { addEventListener(event, run) { if (event === "load") run(); } },
+  };
+  const changes = {
+    display: [
+      ["SceneCustomMenuEx", "【取得条件】", "【取得條件】"],
+      ["SceneCustomMenuEx", "『%1』耐性が向上", "『%1』抗性提升"],
+      ["UskMiraStatusEX", "Cost: %1 [%2].", "消耗 %2 點 %1。"],
+    ],
+    profile: [["UskMiraStatusEX", "冒険者", "冒險者"]],
+    UskUniqueLog: [[0, "\\P[1] wins", "\\P[1]勝利"]],
+  };
+  runInNewContext(overlay.replace("__BOKUCHO_PLUGIN_TEXT__", JSON.stringify(changes)), context);
+  expect(new Window().drawText("\\C[2]【取得条件】", 15)).toEqual(["\\C[2]【取得條件】", 15]);
+  const log = context.USKLOG;
+  expect(new Window().drawText("冒険者\n『毒』耐性が向上", 0)).toEqual(["冒險者\n『毒』抗性提升", 0]);
+  expect(log.forcedAddLog("冒険者", "log")).toEqual(["冒険者", "log"]);
+  expect(log.forcedAddLog("Cost: MP [13].", "log")).toEqual(["消耗 13 點 MP。", "log"]);
+  expect(log.forcedAddLog("\\P[1] wins", "log")).toEqual(["\\P[1]勝利", "log"]);
+  expect(log.forcedAddLog("Cost: MP [13]!", "log")).toEqual(["Cost: MP [13]!", "log"]);
+});
+
+test("MZ equipment traits match a whole row and preserve signed values and drawing coordinates", () => {
+  const overlay = readFileSync(
+    new URL("../../src/bokucho/resources/patches/rpgmaker_plugins.js", import.meta.url), "utf8",
+  );
+  class Menu {
+    drawTrait(text, x, y, width) { return [text, x, y, width]; }
+  }
+  const context = {
+    Window_CustomMenu: Menu,
+    window: { addEventListener(event, run) { if (event === "load") run(); } },
+  };
+  const traits = [
+    ["SceneCustomMenuEx", "上限 %1％", "上限值 %1％"],
+    ["SceneCustomMenuEx", "上限 +%1％", "上限提高 %1％"],
+    ["SceneCustomMenuEx", "回数 %1", "%1 次"],
+  ];
+  runInNewContext(overlay.replace("__BOKUCHO_PLUGIN_TEXT__", JSON.stringify({ traits })), context);
+  const row = text => new Menu().drawTrait(text, 4, 12, 245);
+  expect(row("上限 -5％")).toEqual(["上限值 -5％", 4, 12, 245]);
+  expect(row("上限 +15％")[0]).toBe("上限提高 15％");
+  expect(row("回数 12")[0]).toBe("12 次");
+  expect(row("other 回数 12")[0]).toBe("other 回数 12");
+});
+
 function plugin(translations, pictures = {}, extra = {}) {
   const seen = [];
   const context = {

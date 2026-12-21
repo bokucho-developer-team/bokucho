@@ -128,6 +128,128 @@ def _project(game, tmp_path):
     return Project.load(project.root)
 
 
+def test_common_event_notices_translate_only_the_leading_metadata(game, tmp_path):
+    events = [None, {"id": 1, "list": [
+        {"code": 108, "parameters": ["<eventType:good>"]},
+        {"code": 408, "parameters": [r"<eventNotice:\C[14]Quiet><eventRandom:3>"]},
+        {"code": 108, "parameters": ["<eventNotice:Example>"]},
+    ]}, {"id": 2, "list": [
+        {"code": 108, "parameters": ["<eventNotice:Danger>"]},
+        {"code": 408, "parameters": ["developer comment"]},
+    ]}]
+    (game / "data/CommonEvents.json").write_text(json.dumps(events), encoding="utf-8")
+    adapter = RpgMakerAdapter()
+    project = _project(game, tmp_path)
+    extract_text(project, adapter)
+    file = next(f for f in project.load_string_files() if f.source_file == "CommonEvents")
+    assert [u.source for u in file.units] == [r"\C[14]Quiet", "Danger"]
+    file.units[0].target = r"\C[14]安靜"
+    file.units[1].target = "危險"
+    adapter.inject(file.units, game, tmp_path / "out")
+    actual = json.loads((tmp_path / "out/data/CommonEvents.json").read_bytes())
+    events[1]["list"][1]["parameters"][0] = r"<eventNotice:\C[14]安靜><eventRandom:3>"
+    events[2]["list"][0]["parameters"][0] = "<eventNotice:危險>"
+    assert actual == events
+    project.save_string_file(file, "CommonEvents.json")
+    stub = tmp_path / "stub.exe"
+    stub.write_bytes(b"MZ")
+    patch = read_patch(build_patch(project, stub=stub).executable.read_bytes())
+    with ZipFile(BytesIO(patch.mount)) as z:
+        script = z.read("js/plugins/Bokucho.js").decode()
+    changes, _ = json.JSONDecoder().raw_decode(script.split("var translations = ", 1)[1])
+    assert changes["CommonEvents.json"][0][0]["target"] == events[1]["list"][1]["parameters"][0]
+    file.units[0].target = "bad><eventRandom:1"
+    project.save_string_file(file, "CommonEvents.json")
+    with pytest.raises(InvalidProject, match="eventNotice"):
+        build_patch(project, stub=stub)
+
+
+def test_battle_log_keeps_script_variables_and_plugin_control_codes(game, tmp_path):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    payload[1].append({"name": "UskUniqueLog", "status": True, "parameters": {}})
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    (game / "js/plugins/UskUniqueLog.js").write_text(
+        'USKLOG.forcedAddLog("\\\\P[1] wins");\nUSKLOG.forcedAddLog(text);', encoding="utf-8"
+    )
+    commands = [
+        {"code": 355, "parameters": ["const costMp = ES.v(412);"]},
+        {"code": 655, "parameters": ['USKLOG.addLog(name + " used " + costMp + " MP");']},
+    ]
+    (game / "data/CommonEvents.json").write_text(json.dumps([None, {"id": 1, "list": commands}]))
+    adapter = RpgMakerAdapter()
+    units = [u for u in adapter.extract(game) if "UskUniqueLog" in u.context.tags
+             or u.id.startswith("CommonEvents:")]
+    assert {u.source for u in units} == {"%1 used %2 MP", r"\P[1] wins"}
+    log = next(u for u in units if u.source.startswith("%1"))
+    log.target = '%1 spent %2 "MP"'
+    next(u for u in units if u is not log).target = r"\P[1] won"
+    adapter.inject(units, game, tmp_path / "out")
+    result = json.loads((tmp_path / "out/data/CommonEvents.json").read_bytes())
+    assert result[1]["list"][0] == commands[0]
+    line = result[1]["list"][1]["parameters"][0]
+    assert line == r'USKLOG.addLog(name + " spent " + costMp + " \"MP\"");'
+    script = (tmp_path / "out/js/plugins.js").read_text(encoding="utf-8")
+    assert r'"\\P[1] wins", "\\P[1] won"' in script
+    log.target = "%1 spent MP"
+    with pytest.raises(RpgMakerWriteError, match="%2"):
+        adapter.inject(units, game, tmp_path / "invalid")
+
+
+def test_dresser_tables_keep_single_character_colors_and_ignore_other_keys(game, tmp_path):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    payload[1].append({"name": "UskMiraCoordinate", "status": True, "parameters": {}})
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    (game / "js/plugins/UskMiraCoordinate.js").write_text(
+        'const TEXT_WEAR = {\n    leg: "ソックス"\n};\n'
+        'const TEXT_LEGCOLOR = {\n    black: "黒",\n    naked: "なし"\n};\n'
+        'const FILES = {\n    black: "画像"\n};', encoding="utf-8",
+    )
+    adapter = RpgMakerAdapter()
+    units = [u for u in adapter.extract(game) if "UskMiraCoordinate" in u.context.tags]
+    labels = {"ソックス": "Socks", "黒": "Black", "なし": "None"}
+    assert {u.source for u in units} == labels.keys()
+    for unit in units:
+        unit.target = labels[unit.source]
+    adapter.inject(units, game, tmp_path / "out")
+    script = (tmp_path / "out/js/plugins.js").read_text(encoding="utf-8")
+    assert "TEXT_WEAR:leg" in script and "TEXT_LEGCOLOR:black" in script
+    assert all(label in script for label in labels.values())
+
+
+def test_status_arrays_and_equipment_traits_extract_only_display_values(game):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    scripts = {
+        "UskMiraStatusEX": (
+            'const TEXT_PROFILE = {\n    normal: [\n        "冒険者",\n    ],\n};\n'
+            'const TEXT_PROVOKE = {\n    "normal": [\n        "挑発した！",\n    ],\n};\n'
+            'const INTERNAL = [\n    "内部キー",\n];'
+        ),
+        "SceneCustomMenuEx": (
+            'resistList.push("『" + name + "』耐性が向上");\n'
+            'exParamList.push("\\\\C[16]▶毎ターン " + Math.abs(rate) + "％ 回復");\n'
+            'if (powerCharge >= 1) exParamList.unshift("\\\\C[16]▶防御時、攻撃力上昇");\n'
+            'eroParamList.push("\\\\C[16]▶上限 " + limit + "％");\n'
+            'elementList.push("\\\\C[16]▶『" + name + "』に弱い");\n'
+            'elementList.push("\\\\C[16]▶『" + name + "』に弱い");\n'
+            'exParamList.push("\\\\C[16]▶内部" + getKey());\n'
+            '// resistList.push("『" + name + "』未使用");'
+        ),
+    }
+    for name, script in scripts.items():
+        payload[1].append({"name": name, "status": True, "parameters": {}})
+        (game / f"js/plugins/{name}.js").write_text(script, encoding="utf-8")
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    units = [u for u in RpgMakerAdapter().extract(game) if set(u.context.tags) & scripts.keys()]
+    assert len(units) == 7
+    assert {u.source for u in units} == {
+        "冒険者", "挑発した！", "『%1』耐性が向上", r"\C[16]▶毎ターン %1％ 回復",
+        r"\C[16]▶防御時、攻撃力上昇", r"\C[16]▶上限 %1％", r"\C[16]▶『%1』に弱い",
+    }
+
+
 def _csv_files(game, name, *paths):
     registry = game / "js/plugins.js"
     payload = load_registry(registry)
