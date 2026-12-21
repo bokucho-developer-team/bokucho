@@ -74,9 +74,13 @@ test("MZ display translations keep log values, control codes and drawing argumen
       ["SceneCustomMenuEx", "【取得条件】", "【取得條件】"],
       ["SceneCustomMenuEx", "『%1』耐性が向上", "『%1』抗性提升"],
       ["UskMiraStatusEX", "Cost: %1 [%2].", "消耗 %2 點 %1。"],
+      ["UskMiraStatusEX", "結果 %2 / %1。", "結果：%1，%2。"],
+      ["UskMiraStatusEX", "消費 %1", "%1 消耗"],
+      ["SceneCustomMenuEx", "状態", "狀態"],
+      ["SceneCustomMenuEx", "状態異常", "異常狀態"],
     ],
     profile: [["UskMiraStatusEX", "冒険者", "冒險者"]],
-    UskUniqueLog: [[0, "\\P[1] wins", "\\P[1]勝利"]],
+    UskUniqueLog: [[0, "\\P[1] wins", "\\P[1]勝利"], [1, "戦闘開始", "消費 5"]],
   };
   runInNewContext(overlay.replace("__BOKUCHO_PLUGIN_TEXT__", JSON.stringify(changes)), context);
   expect(new Window().drawText("\\C[2]【取得条件】", 15)).toEqual(["\\C[2]【取得條件】", 15]);
@@ -86,6 +90,10 @@ test("MZ display translations keep log values, control codes and drawing argumen
   expect(log.forcedAddLog("Cost: MP [13].", "log")).toEqual(["消耗 13 點 MP。", "log"]);
   expect(log.forcedAddLog("\\P[1] wins", "log")).toEqual(["\\P[1]勝利", "log"]);
   expect(log.forcedAddLog("Cost: MP [13]!", "log")).toEqual(["Cost: MP [13]!", "log"]);
+  expect(log.forcedAddLog("結果 B / A。", "log")).toEqual(["結果：A，B。", "log"]);
+  expect(log.forcedAddLog("消費 123", "log")).toEqual(["123 消耗", "log"]);
+  expect(new Window().drawText("状態異常と状態", 0)).toEqual(["異常狀態と狀態", 0]);
+  expect(log.forcedAddLog("戦闘開始", "log")).toEqual(["消費 5", "log"]);
 });
 
 test("MZ equipment traits match a whole row and preserve signed values and drawing coordinates", () => {

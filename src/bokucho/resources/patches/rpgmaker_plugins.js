@@ -36,29 +36,54 @@
         var original = owner[method];
         if (!original || !entries.length) return;
         var rules = entries.map(function (entry) {
-            var parts = entry[1].split(/%\d+/);
-            var escaped = parts.map(function (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); });
-            var pattern = escaped.join("([^\\r\\n]{1,80}?)");
+            var parts = entry[1].split(/%\d+/).map(function (s) {
+                return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            });
+            var tail = parts.pop();
+            // A placeholder that ends the source holds the rest of the drawn text.
+            var pattern = parts.length
+                ? parts.join("([^\\r\\n]{1,80}?)") + (tail ? "([^\\r\\n]{1,80}?)" : "([^\\r\\n]{1,80})") + tail
+                : tail;
             if (method === "drawTrait") pattern = "^" + pattern + "$";
-            return [new RegExp(pattern), entry[2]];
+            return {
+                pattern: new RegExp(pattern, "g"),
+                numbers: (entry[1].match(/%\d+/g) || []).map(function (t) { return t.slice(1); }),
+                target: entry[2],
+            };
         });
         owner[method] = function (value) {
-            if (typeof value === "string") {
-                rules.forEach(function (rule) {
-                    value = value.replace(rule[0], function () {
-                        var groups = arguments;
-                        return rule[1].replace(/%(\d+)/g, function (token, n) {
-                            return n < groups.length - 2 ? groups[n] : token;
-                        });
-                    });
-                });
-                arguments[0] = value;
-            }
+            if (typeof value === "string") arguments[0] = translateText(rules, value);
             return original.apply(this, arguments);
         };
     }
 
+    // Rules match the original text only; among overlapping matches the earliest, then the longest, wins.
+    function translateText(rules, value) {
+        var found = [];
+        rules.forEach(function (rule) {
+            rule.pattern.lastIndex = 0;
+            for (var match; (match = rule.pattern.exec(value)); ) {
+                if (!match[0]) rule.pattern.lastIndex++;
+                else found.push({ rule: rule, match: match });
+            }
+        });
+        found.sort(function (a, b) {
+            return a.match.index - b.match.index || b.match[0].length - a.match[0].length;
+        });
+        var out = "", at = 0;
+        found.forEach(function (f) {
+            if (f.match.index < at) return;
+            out += value.slice(at, f.match.index) + f.rule.target.replace(/%(\d+)/g, function (token, n) {
+                var i = f.rule.numbers.indexOf(n);
+                return i < 0 ? token : f.match[i + 1];
+            });
+            at = f.match.index + f.match[0].length;
+        });
+        return out + value.slice(at);
+    }
+
     window.addEventListener("load", function () {
+        var rawLog = typeof USKLOG !== "undefined" && USKLOG.forcedAddLog;
         if (text.traits && typeof Window_CustomMenu !== "undefined") {
             // Prefer the explicit positive sign over a placeholder that also matches signed values.
             text.traits.sort(function (a, b) { return b[1].length - a[1].length; });
@@ -122,8 +147,10 @@
             var log = USKLOG.forcedAddLog;
             USKLOG.forcedAddLog = function (message) {
                 var match = text.UskUniqueLog.find(function (entry) { return entry[1] === message; });
-                if (match) arguments[0] = match[2];
-                return log.apply(this, arguments);
+                if (!match) return log.apply(this, arguments);
+                // An exact log translation is final; display rules apply only to the original text.
+                arguments[0] = match[2];
+                return rawLog.apply(this, arguments);
             };
         }
         if (text.ExternMessage && typeof $externMessage !== "undefined") {

@@ -12,6 +12,7 @@ from bokucho.application.projects import CreateProjectRequest, create_project, e
 from bokucho.application.release import build_patch
 from bokucho.engines.rpgmaker import RpgMakerAdapter, RpgMakerWriteError
 from bokucho.engines.rpgmaker_language import dump_registry, load_registry
+from bokucho.engines.rpgmaker_plugins import common_event_text
 from bokucho.model import Status
 from bokucho.patcher.mount import install_mount, restore_mount
 from bokucho.patcher.payload import read_patch
@@ -194,6 +195,15 @@ def test_battle_log_keeps_script_variables_and_plugin_control_codes(game, tmp_pa
     log.target = "%1 spent MP"
     with pytest.raises(RpgMakerWriteError, match="%2"):
         adapter.inject(units, game, tmp_path / "invalid")
+
+
+def test_battle_log_reads_and_writes_literals_with_escaped_control_codes():
+    params = [r'USKLOG.addLog(name + " は \\C[2]" + costMp + " MP\\C[0]");']
+    [log] = common_event_text([{"code": 355, "parameters": params}], "ev1")
+    assert log.text == r"%1 は \C[2]%2 MP\C[0]"
+    log.write(r"%1 消耗 \C[2]%2 MP\C[0]")
+    [written] = common_event_text([{"code": 355, "parameters": params}], "ev1")
+    assert written.text == r"%1 消耗 \C[2]%2 MP\C[0]"
 
 
 def test_dresser_tables_keep_single_character_colors_and_ignore_other_keys(game, tmp_path):

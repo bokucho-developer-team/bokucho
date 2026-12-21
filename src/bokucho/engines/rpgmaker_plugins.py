@@ -40,8 +40,8 @@ _DISPLAY_NOTES = {
     "Armors": {"special", "eroSpecial"},
 }
 _LOG_CALL = re.compile(
-    r'\s*USKLOG\.addLog\(\s*[A-Za-z_]\w*\s*\+\s*("[^"\\\r\n]*")'
-    r'\s*\+\s*[A-Za-z_]\w*\s*\+\s*("[^"\\\r\n]*")\s*\);?\s*'
+    rf"\s*USKLOG\.addLog\(\s*[A-Za-z_]\w*\s*\+\s*({_STRING.pattern})"
+    rf"\s*\+\s*[A-Za-z_]\w*\s*\+\s*({_STRING.pattern})\s*\);?\s*"
 )
 _FORCED_LOG = re.compile(r'^\s*USKLOG\.forcedAddLog\(("(?:[^"\\]|\\.)+")\);?\s*$', re.M)
 _STATUS_BLOCK = re.compile(
@@ -121,6 +121,18 @@ class _LogSlot(Slot):
         )
 
 
+def _script_text(params: list, address: str) -> Iterator[Slot]:
+    match = _LOG_CALL.fullmatch(params[0])
+    if not match:
+        yield from _event_literals(params, address)
+        return
+    try:
+        text = f"%1{json.loads(match[1])}%2{json.loads(match[2])}"
+    except ValueError:
+        return
+    yield _LogSlot(f"{address}:addLog", "dialogue", text, container=params, key=0, call=match)
+
+
 def common_event_text(commands: list[dict], address: str) -> Iterator[Slot]:
     """Display text in MZ common event metadata and battle messages."""
     header = True
@@ -139,13 +151,8 @@ def common_event_text(commands: list[dict], address: str) -> Iterator[Slot]:
                         f"{address}:c{i}:eventNotice", "dialogue", value,
                         container=params, key=0, tag=tag,
                     )
-        elif code in (355, 655) and (match := _LOG_CALL.fullmatch(params[0])):
-            text = f"%1{json.loads(match[1])}%2{json.loads(match[2])}"
-            yield _LogSlot(
-                f"{address}:c{i}:addLog", "dialogue", text, container=params, key=0, call=match
-            )
         elif code in (355, 655):
-            yield from _event_literals(params, f"{address}:c{i}")
+            yield from _script_text(params, f"{address}:c{i}")
     if notice and notice.text.strip():
         yield notice
 
