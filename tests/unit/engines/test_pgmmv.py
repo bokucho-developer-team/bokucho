@@ -11,9 +11,9 @@ from bokucho.application.contracts import ProgressEvent
 from bokucho.application.errors import InvalidProject
 from bokucho.detect import detect
 from bokucho.engines import pgmmv, pgmmv_crypto
-from bokucho.engines.pgmmv import IMAGES, PROJECT, PgmmvAdapter, game_root
+from bokucho.engines.pgmmv import IMAGES, INFO, PROJECT, PgmmvAdapter, game_root
 from bokucho.model import TextUnit
-from bokucho.patcher.core import backup_path
+from bokucho.patcher.core import RECORD, backup_path, sha256_of
 
 KEY = b"GameResourceKey17"
 
@@ -155,6 +155,61 @@ def test_text_beside_a_backup_no_record_explains_is_not_extracted(tmp_path, pgmm
         PgmmvAdapter().extract(root)
 
 
+def test_a_backup_equal_to_the_game_file_does_not_stop_extraction(tmp_path, pgmmv_game):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    backup_path(root / PROJECT).write_bytes((root / PROJECT).read_bytes())
+    assert len(PgmmvAdapter().extract(root)) == 2
+
+
+@pytest.mark.parametrize("record", ["{damaged", "[]", '{"added": [], "compiled": []}'])
+def test_text_beside_a_record_that_cannot_be_read_is_not_extracted(tmp_path, pgmmv_game, record):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    (root / RECORD).write_text(record, encoding="utf-8")
+    with pytest.raises(InvalidProject, match="cannot be read"):
+        PgmmvAdapter().extract(root)
+
+
+def _patched(root: Path, text: str) -> Path:
+    """Put a patch's translation in place as the patcher does; return the original's backup."""
+    path = root / PROJECT
+    original = path.read_bytes()
+    backup_path(path).write_bytes(original)
+    project = game_project()
+    project["textList"][1]["children"][0]["text"]["ja_JP"] = text
+    path.write_bytes(pgmmv_crypto.encrypt(json.dumps(project).encode(), KEY))
+    _write_record(root, sha256_of(backup_path(path)), sha256_of(path))
+    return backup_path(path)
+
+
+def _write_record(root: Path, original: str, compiled: str) -> None:
+    record = {"added": [], "originals": {PROJECT: original}, "compiled": {PROJECT: compiled}}
+    (root / RECORD).write_text(json.dumps(record), encoding="utf-8")
+
+
+def test_an_original_the_patch_compiled_unchanged_is_extracted(tmp_path, pgmmv_game):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    digest = sha256_of(root / PROJECT)
+    _write_record(root, digest, digest)
+    assert PgmmvAdapter().extract(root)[0].source == "Hello\nthere"
+
+
+def test_a_backup_that_is_not_the_recorded_original_is_not_extracted(tmp_path, pgmmv_game):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    backup = _patched(root, "translated")
+    assert PgmmvAdapter().extract(root)[0].source == "Hello\nthere"
+    backup.write_bytes(b"another file")
+    with pytest.raises(InvalidProject, match="may carry a patch"):
+        PgmmvAdapter().extract(root)
+
+
+def test_a_backup_reached_through_a_link_is_not_extracted(tmp_path, pgmmv_game, symlink):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    backup = _patched(root, "translated")
+    symlink(backup, backup.replace(tmp_path / "outside.json"))
+    with pytest.raises(InvalidProject, match="may carry a patch"):
+        PgmmvAdapter().extract(root)
+
+
 def _units(root: Path, targets: dict[str, str]) -> list[TextUnit]:
     units = PgmmvAdapter().extract(root)
     for unit in units:
@@ -171,6 +226,15 @@ def test_injection_writes_translations_encrypted_and_keeps_the_rest(tmp_path, pg
     expected = game_project()
     expected["textList"][1]["children"][0]["text"]["ja_JP"] = "你好\n朋友"
     assert read_project(out / PROJECT) == expected
+
+
+def test_injection_into_a_patched_game_starts_from_the_original(tmp_path, pgmmv_game):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    _patched(root, "an earlier translation")
+    out = tmp_path / "out"
+    PgmmvAdapter().inject(_units(root, {"text:3": "分數"}), root, out)
+    greet, score = read_project(out / PROJECT)["textList"][1]["children"]
+    assert (greet["text"]["ja_JP"], score["text"]["ja_JP"]) == ("Hello\nthere", "分數")
 
 
 def test_a_plain_game_gets_a_plain_project_json(tmp_path, pgmmv_game):
@@ -239,6 +303,35 @@ def test_pictures_a_disk_error_cut_short_are_unpacked_again(tmp_path, pgmmv_game
     assert not out.exists()
     PgmmvAdapter.unpack_images(root, out)
     assert (out / "1.png").read_bytes() == b"one"
+
+
+def test_pictures_are_unpacked_again_once_the_key_is_corrected(tmp_path, pgmmv_game):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    _pictures(root, {"1.png": b"one"})
+    info = root / INFO
+    right = info.read_bytes()
+    info.write_text("{}", encoding="utf-8")
+    out = tmp_path / "unpacked" / "img"
+    PgmmvAdapter.unpack_images(root, out)
+    assert (out / "1.png").read_bytes() != b"one"
+    info.write_bytes(right)
+    PgmmvAdapter.unpack_images(root, out)
+    assert (out / "1.png").read_bytes() == b"one"
+
+
+@pytest.mark.parametrize("linked", [f"{IMAGES}/ui/1.png", f"{IMAGES}/ui/1.png.bak", INFO])
+def test_a_file_that_is_a_link_is_not_read_for_the_pictures(
+    tmp_path, pgmmv_game, symlink, linked
+):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    _pictures(root, {"ui/1.png": b"one", "ui/1.png.bak": b"original"})
+    if not linked.endswith(".bak"):
+        (root / IMAGES / "ui" / "1.png.bak").unlink()
+    symlink(root / linked, (root / linked).replace(tmp_path / "outside"))
+    out = tmp_path / "unpacked" / "img"
+    with pytest.raises(InvalidProject, match="is a link"):
+        PgmmvAdapter.unpack_images(root, out)
+    assert not out.exists()
 
 
 def test_the_game_is_detected_by_its_resources(tmp_path, pgmmv_game):

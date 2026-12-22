@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -19,9 +20,9 @@ from bokucho.application.contracts import (
 )
 from bokucho.application.errors import InvalidProject
 from bokucho.engines import pgmmv_crypto
-from bokucho.engines.base import EngineAdapter, unpacked_from, unpacked_stamp
+from bokucho.engines.base import EngineAdapter, recorded, unpacked_from, unpacked_stamp
 from bokucho.model import Context, TextUnit
-from bokucho.patcher.core import backup_path, read_record, sha256_of
+from bokucho.patcher.core import backup_path, holds, link_on_the_way, sha256_of
 
 PROJECT = "Resources/data/project.json"
 INFO = "Resources/data/info.json"
@@ -44,36 +45,44 @@ def game_root(game_path: Path) -> Path:
     raise InvalidProject(f"No Pixel Game Maker MV game here: {folder / PROJECT} is missing.")
 
 
+def _unlinked(root: Path, path: Path) -> Path:
+    """``path``, refused when a link leads it out of the game folder."""
+    if (link := link_on_the_way(root, path)) is not None:
+        raise InvalidProject(
+            f"{link.relative_to(root).as_posix()} is a link, and Bokucho reads a game's files "
+            "only from inside its folder. Move the real file or folder there."
+        )
+    return path
+
+
 def resource_key(root: Path) -> bytes | None:
     """The game's resource key, or None when ``info.json`` holds none."""
-    info = root / INFO
+    info = _unlinked(root, root / INFO)
     return pgmmv_crypto.game_key(info.read_bytes()) if info.is_file() else None
 
 
 def original_project(root: Path) -> Path:
     """The game's own ``project.json``: the backup while a patch's translation is in place."""
-    path = root / PROJECT
+    path = _unlinked(root, root / PROJECT)
     backup = backup_path(path)
-    try:
-        record = read_record(root)
-    except (OSError, ValueError):
-        record = None
-    compiled = record.get("compiled") if isinstance(record, dict) else None
-    translated = isinstance(compiled, dict) and compiled.get(PROJECT) == sha256_of(path)
-    if translated and backup.is_file():
-        return backup
-    if translated or backup.exists():
-        raise InvalidProject(
-            f"{PROJECT} may carry a patch. Restore the original game first; if the game was "
-            f"updated since, move {backup.name} away."
-        )
-    return path
+    digest = sha256_of(path)
+    original = recorded(root, PROJECT, "originals")
+    if digest == original:
+        return path
+    if digest == recorded(root, PROJECT, "compiled"):
+        if original and holds(root, f"{PROJECT}.bak", original):
+            return backup
+    elif not os.path.lexists(backup) or holds(root, f"{PROJECT}.bak", digest):
+        return path
+    raise InvalidProject(
+        f"{PROJECT} may carry a patch. Restore the original game first; if the game was "
+        f"updated since, move {backup.name} away."
+    )
 
 
-def load_project(root: Path, path: Path | None = None) -> tuple[dict[str, Any], bool]:
-    """``project.json``, or the copy of it at ``path``, as data, and whether the game keeps
-    it encrypted."""
-    data = (path or root / PROJECT).read_bytes()
+def load_project(root: Path) -> tuple[dict[str, Any], bool]:
+    """The game's own ``project.json`` as data, and whether the game keeps it encrypted."""
+    data = original_project(root).read_bytes()
     encrypted = pgmmv_crypto.is_encrypted(data)
     plain = pgmmv_crypto.decrypt(data, resource_key(root)) if encrypted else data
     try:
@@ -119,16 +128,16 @@ def font_files(project: dict[str, Any], locale: str) -> dict[int, str]:
     return files
 
 
-def original_pictures(folder: Path) -> list[tuple[str, Path]]:
-    """Each picture under ``folder`` by its path from there, read from the original a patch
-    replaced when there is one."""
+def original_pictures(root: Path) -> list[tuple[str, Path]]:
+    """Each picture of ``Resources/img`` by its path from there, read from the original a
+    patch replaced when there is one."""
+    folder = root / IMAGES
     pictures = []
     for path in sorted(folder.rglob("*")):
         if path.is_file() and path.suffix.lower() in _PICTURES:
             backup = backup_path(path)
-            pictures.append(
-                (path.relative_to(folder).as_posix(), backup if backup.is_file() else path)
-            )
+            source = _unlinked(root, backup if backup.is_file() else path)
+            pictures.append((path.relative_to(folder).as_posix(), source))
     return pictures
 
 
@@ -170,12 +179,13 @@ class PgmmvAdapter(EngineAdapter):
         """
         del image_folders, skip_images
         root = game_root(game_path)
-        pictures = original_pictures(root / IMAGES)
+        key = resource_key(root)
+        pictures = original_pictures(root)
         listed = [(name, path.stat().st_size, path.stat().st_mtime_ns) for name, path in pictures]
-        stamp = hashlib.sha256(json.dumps(listed).encode()).hexdigest()
+        read_with = [key.hex() if key else None, listed]
+        stamp = hashlib.sha256(json.dumps(read_with).encode()).hexdigest()
         if unpacked_from(destination, stamp):
             return
-        key = resource_key(root)
         staging = destination.with_name(f"{destination.name}.partial")
         shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir(parents=True)
@@ -210,7 +220,7 @@ class PgmmvAdapter(EngineAdapter):
     ) -> list[TextUnit]:
         del sink
         root = game_root(game_path)
-        project, _ = load_project(root, original_project(root))
+        project, _ = load_project(root)
         token.raise_if_cancelled()
         locale = main_locale(project)
         fonts = font_files(project, locale)

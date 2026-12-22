@@ -86,14 +86,25 @@ def translation_tokens(source: str, engine: str = "") -> list[dict[str, str | in
     ]
 
 
+def _control_codes(text: str, pattern: re.Pattern[str]) -> list[str]:
+    """Every control code in ``text``, one nested in another's brackets included."""
+    codes: list[str] = []
+    at = 0
+    while match := pattern.search(text, at):
+        codes.append(match.group())
+        # Every code opens with a backslash and one more character; a nested one starts later.
+        at = match.start() + 2
+    return codes
+
+
 def missing_control_codes(source: str, target: str, engine: str) -> list[str]:
     """Control codes present in ``source`` that the translation dropped."""
     pattern = ENGINE_CONTROL_CODES.get(engine_family(engine))
     if pattern is None:
         return []
-    kept = Counter(pattern.findall(target))
+    kept = Counter(_control_codes(target, pattern))
     missing: list[str] = []
-    for code in pattern.findall(source):
+    for code in _control_codes(source, pattern):
         if kept[code]:
             kept[code] -= 1
         else:

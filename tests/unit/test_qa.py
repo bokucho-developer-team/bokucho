@@ -294,6 +294,11 @@ def test_a_code_kept_once_but_needed_twice_is_reported():
     assert missing_control_codes(r"\C[14]A\C[14]B", r"\C[14]A B", "rpgmaker") == [r"\C[14]"]
 
 
+def test_a_code_nested_in_another_ones_brackets_counts():
+    assert missing_control_codes(r"\V[1]G", r"\C[\V[1]]G", "rpgmaker") == []
+    assert missing_control_codes(r"\C[\V[1]]G", r"\V[1]G", "rpgmaker") == [r"\C[\V[1]"]
+
+
 @pytest.mark.parametrize(
     ("source", "target"),
     [

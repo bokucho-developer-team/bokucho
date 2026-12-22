@@ -41,8 +41,14 @@ from bokucho.engines.base import EngineAdapter, NoPixelFont
 from bokucho.engines.cp932_proxy import ProxyMap, cp932_ok
 from bokucho.exe_icon import exe_icon, with_icon
 from bokucho.model import TextUnit
-from bokucho.patcher.core import RECORD, backup_path, sha256_of
-from bokucho.patcher.payload import FileState, Patch, PatchedFile, patch_executable
+from bokucho.patcher.core import RECORD, backup_path, link_on_the_way, sha256_of
+from bokucho.patcher.payload import (
+    FileState,
+    Patch,
+    PatchedFile,
+    patch_executable,
+    safe_parts,
+)
 from bokucho.project import Project
 
 _NULL_PROGRESS = NullProgressSink()
@@ -267,7 +273,7 @@ def _unity_mount_patch(project: Project, work: Path) -> tuple[Patch, bytes | Non
 
 def _overlay_pictures(pictures: Path) -> list[str]:
     """The translated pictures in the project overlay, as paths from the game root."""
-    from bokucho.patcher.recipe import IMAGE_SUFFIXES, safe_parts
+    from bokucho.patcher.recipe import IMAGE_SUFFIXES
 
     images = []
     if not pictures.is_dir():
@@ -504,6 +510,19 @@ def _kirikiri_patch(project: Project, work: Path, token: CancellationToken) -> P
     return patch
 
 
+def _is_pgmmv_font(root: Path, name: str) -> bool:
+    """Whether ``name`` is a file in the game's font folder, reached through no link."""
+    from bokucho.engines.pgmmv import FONTS
+
+    try:
+        path = root.joinpath(*safe_parts(name))
+    except ValueError:
+        return False
+    return (
+        name.startswith(f"{FONTS}/") and link_on_the_way(root, path) is None and path.is_file()
+    )
+
+
 def _pgmmv_fills(units: Sequence[TextUnit], root: Path) -> list:
     """For each game font a translated text is drawn in, what draws the characters it lacks."""
     from bokucho.application.rgss_font import fill_face
@@ -514,8 +533,8 @@ def _pgmmv_fills(units: Sequence[TextUnit], root: Path) -> list:
             drawn.setdefault(unit.engine_ref["font"], []).append(unit.target)
     fills = []
     for name, texts in sorted(drawn.items()):
-        if not (root / name).is_file():
-            _log.warning("Font fill skipped: the game ships no %s.", name)
+        if not _is_pgmmv_font(root, name):
+            _log.warning("Font fill skipped: the game's font folder holds no %s.", name)
             continue
         try:
             fill = fill_face(root / name, 0, name, texts)
@@ -845,7 +864,7 @@ def _uif_dll(project: Project, bundled: Path | None) -> Path:
 
 
 def _recipe_payload(project: Project, loader: Path | None) -> bytes:
-    from bokucho.patcher.recipe import IMAGE_SUFFIXES, safe_parts
+    from bokucho.patcher.recipe import IMAGE_SUFFIXES
 
     sources = []
     stream = io.BytesIO()

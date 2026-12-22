@@ -150,7 +150,7 @@ def _compiled(folder: Path, patch: Patch) -> dict[str, Any]:
 
 def _file_state(folder: Path, item: PatchedFile, patch: Patch) -> State:
     target = folder / item.name
-    if _link_on_the_way(folder, target) is not None:
+    if link_on_the_way(folder, target) is not None:
         return State.LINKED
     if not target.is_file():
         return State.MISSING
@@ -168,7 +168,7 @@ def _backup_is_original(folder: Path, item: PatchedFile) -> bool:
     backup = backup_path(folder / item.name)
     # A link put in place would leave the game file pointing wherever it points.
     return (
-        _link_on_the_way(folder, backup) is None
+        link_on_the_way(folder, backup) is None
         and backup.is_file()
         and sha256_of(backup) == item.original.sha256
     )
@@ -188,16 +188,16 @@ def _applied_recipe(folder: Path) -> str | None:
     added = _recorded(folder)
     if not isinstance(recipe, str) or not added:
         return None
-    if all(_holds(folder, entry["name"], entry["sha256"]) for entry in added):
+    if all(holds(folder, entry["name"], entry["sha256"]) for entry in added):
         return recipe
     return None
 
 
-def _holds(folder: Path, name: str, digest: str) -> bool:
+def holds(folder: Path, name: str, digest: str) -> bool:
     """Whether the file by ``name`` in ``folder``, reached through no link, has ``digest``."""
     return (
         _inside(name)
-        and _link_on_the_way(folder, path := folder / name) is None
+        and link_on_the_way(folder, path := folder / name) is None
         and path.is_file()
         and sha256_of(path) == digest
     )
@@ -209,12 +209,12 @@ def inspect(folder: Path, patch: Patch) -> FolderState:
         from bokucho.patcher.mount import inspect_mount
 
         return inspect_mount(folder, patch)
-    if _link_on_the_way(folder, folder / RECORD) is not None:
+    if link_on_the_way(folder, folder / RECORD) is not None:
         return FolderState(State.LINKED, False, RECORD)
     each = {item.name: _file_state(folder, item, patch) for item in patch.files}
     for item in patch.files:
         if each[item.name] is State.LINKED:
-            link = _link_on_the_way(folder, folder / item.name)
+            link = link_on_the_way(folder, folder / item.name)
             assert link is not None
             return FolderState(State.LINKED, False, link.relative_to(folder).as_posix())
     # A file the recipe compiled to its original reads the same applied or not: the others tell.
@@ -309,7 +309,7 @@ def _left_by_a_restore(folder: Path) -> bool:
         return False
     putting = record.get("restoring") if isinstance(record, dict) else None
     return isinstance(putting, dict) and all(
-        _holds(folder, name, digest) for name, digest in putting.items()
+        holds(folder, name, digest) for name, digest in putting.items()
     )
 
 
@@ -421,7 +421,7 @@ def read_record(folder: Path) -> Any:
     what the parser follows, raises ``ValueError``: it is damaged.
     """
     record = folder / RECORD
-    if _link_on_the_way(folder, record) is not None:
+    if link_on_the_way(folder, record) is not None:
         raise OSError(f"{RECORD} is a link, which the patcher does not read")
     text = record.read_text(encoding="utf-8")
     try:
@@ -506,6 +506,7 @@ def _record(
     document = {"added": listed}
     if patch.recipe is not None:
         document["recipe"] = _digest(patch.recipe)
+        document["originals"] = {item.name: item.original.sha256 for item in patch.files}
         document["compiled"] = {
             item.name: item.patched.sha256 for item in patch.files if item.patched is not None
         }
@@ -561,7 +562,7 @@ def _settle(folder: Path, lock: int) -> list[str]:
             continue
         path = folder / name
         try:
-            found = None if _link_on_the_way(folder, path) else os.lstat(path)
+            found = None if link_on_the_way(folder, path) else os.lstat(path)
         except (FileNotFoundError, NotADirectoryError, ValueError):  # ValueError: a NUL in it
             continue
         except OSError as error:
@@ -848,7 +849,7 @@ def _retitle(folder: Path, recipe: bytes, log: Log | None) -> None:
     ini = folder / GAME_INI
     if not isinstance(title, str) or not title:
         return
-    if _link_on_the_way(folder, ini) is not None:  # read or written, it would be elsewhere
+    if link_on_the_way(folder, ini) is not None:  # read or written, it would be elsewhere
         _report(log, f"無法改寫 {GAME_INI} 的視窗標題，標題保留原文；翻譯已經套用。")
         return
     try:
@@ -880,7 +881,7 @@ def _retitle(folder: Path, recipe: bytes, log: Log | None) -> None:
 
 def _restore_title(folder: Path) -> None:
     """Put back the title :func:`_retitle` replaced, keeping the settings the game wrote since."""
-    if _link_on_the_way(folder, folder / GAME_INI) is not None:  # not this game's file
+    if link_on_the_way(folder, folder / GAME_INI) is not None:  # not this game's file
         return
     try:
         original = bytes.fromhex(
@@ -919,14 +920,14 @@ def _refuse_link(folder: Path, path: Path) -> None:
     A link pointing nowhere reads as missing, yet a write through it lands where it points,
     which can be outside the game folder. ``folder`` itself may be a link.
     """
-    if (link := _link_on_the_way(folder, path)) is not None:
+    if (link := link_on_the_way(folder, path)) is not None:
         raise PatchError(
             f"「{link.relative_to(folder).as_posix()}」是一個連結，補丁不會寫進連結"
             "指向的位置。請先把它移到別處，再試一次。"
         )
 
 
-def _link_on_the_way(folder: Path, path: Path) -> Path | None:
+def link_on_the_way(folder: Path, path: Path) -> Path | None:
     """``path``, or a folder between it and ``folder``, that is a link."""
     for candidate in (path, *path.parents):
         if candidate == folder:
@@ -1168,7 +1169,7 @@ def _restore(folder: Path, patch: Patch, log: Log | None) -> list[str]:
         raise PatchError(_IN_THE_WAY.format(name=Path(error.filename).name)) from error
     # An original another restore is still to put back stays its to put back: the record,
     # and what it lists, stay too, or its translation would be read as the game's own.
-    if not all(_holds(folder, name, digest) for name, digest in others.items()):
+    if not all(holds(folder, name, digest) for name, digest in others.items()):
         raise PatchError(_OTHER_RECORD)
     left = []
     held: PermissionError | None = None
@@ -1185,7 +1186,7 @@ def _restore(folder: Path, patch: Patch, log: Log | None) -> list[str]:
             continue
         # Reached through a link, the file is outside the game folder: not the patch's. A
         # link pointing nowhere reads as missing, yet stays in the way of the next apply.
-        if _link_on_the_way(folder, path) is not None:
+        if link_on_the_way(folder, path) is not None:
             left.append(entry["name"])
             continue
         if not path.exists():

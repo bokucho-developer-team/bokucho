@@ -19,7 +19,7 @@ from bokucho.application.errors import ReleaseBlocked
 from bokucho.application.projects import extract_text, resolve_game_root, unpack_game_images
 from bokucho.application.release import release_patcher
 from bokucho.engines import pgmmv_crypto
-from bokucho.engines.pgmmv import IMAGES, PROJECT
+from bokucho.engines.pgmmv import IMAGES, INFO, PROJECT
 from bokucho.infrastructure.factories import make_engine_adapter
 from bokucho.model import StringFile, TextUnit
 from bokucho.patcher import core
@@ -157,6 +157,16 @@ def test_extracting_from_a_patched_game_reads_the_original_text(released):
     ]
 
 
+def test_a_patch_does_not_read_a_configuration_that_is_a_link(released, tmp_path, symlink):
+    project, game, stub = released
+    patch = _release(project, stub)
+    before = (game / PROJECT).read_bytes()
+    symlink(game / INFO, (game / INFO).replace(tmp_path / "info.json"))
+    with pytest.raises(core.PatchError, match="is a link"):
+        core.apply(game, patch)
+    assert (game / PROJECT).read_bytes() == before
+
+
 def test_a_game_carrying_a_patch_is_not_released_from(released):
     project, game, stub = released
     shutil.copyfile(game / PROJECT, game / f"{PROJECT}.bak")
@@ -169,6 +179,33 @@ def test_a_font_the_game_does_not_ship_is_not_filled(released):
     (game / FONT).unlink()
     patch = _release(project, stub)
     assert [f.name for f in patch.files] == [PROJECT]
+
+
+def _name_font(project, name: str) -> None:
+    for strings in project.load_string_files():
+        for unit in strings.units:
+            unit.engine_ref["font"] = name
+        project.save_string_file(strings, f"{strings.source_file}.json")
+
+
+@pytest.mark.parametrize("name", ["Resources/fonts/../../../outside.ttf", "Resources/Maru.ttf"])
+def test_a_font_outside_the_games_font_folder_is_not_opened(released, monkeypatch, name):
+    project, game, stub = released
+    shutil.copyfile(game / FONT, game / name)
+    _name_font(project, name)
+    opened = []
+    monkeypatch.setattr(rgss_font, "fill_face", lambda path, *_: opened.append(path))
+    assert [f.name for f in _release(project, stub).files] == [PROJECT]
+    assert opened == []
+
+
+def test_a_font_that_is_a_link_is_not_opened(released, tmp_path, monkeypatch, symlink):
+    project, game, stub = released
+    symlink(game / FONT, (game / FONT).replace(tmp_path / "outside.ttf"))
+    opened = []
+    monkeypatch.setattr(rgss_font, "fill_face", lambda path, *_: opened.append(path))
+    assert [f.name for f in _release(project, stub).files] == [PROJECT]
+    assert opened == []
 
 
 KEY = b"GameResourceKey17"
