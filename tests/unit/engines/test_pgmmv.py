@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from bokucho.application.contracts import ProgressEvent
-from bokucho.application.errors import InvalidProject
+from bokucho.application.errors import InvalidProject, JobCancelled
 from bokucho.detect import detect
 from bokucho.engines import pgmmv, pgmmv_crypto
 from bokucho.engines.pgmmv import IMAGES, INFO, PROJECT, PgmmvAdapter, game_root
@@ -181,8 +181,8 @@ def _patched(root: Path, text: str) -> Path:
     return backup_path(path)
 
 
-def _write_record(root: Path, original: str, compiled: str) -> None:
-    record = {"added": [], "originals": {PROJECT: original}, "compiled": {PROJECT: compiled}}
+def _write_record(root: Path, original: str, compiled: str, name: str = PROJECT) -> None:
+    record = {"added": [], "originals": {name: original}, "compiled": {name: compiled}}
     (root / RECORD).write_text(json.dumps(record), encoding="utf-8")
 
 
@@ -207,6 +207,23 @@ def test_a_backup_reached_through_a_link_is_not_extracted(tmp_path, pgmmv_game, 
     backup = _patched(root, "translated")
     symlink(backup, backup.replace(tmp_path / "outside.json"))
     with pytest.raises(InvalidProject, match="may carry a patch"):
+        PgmmvAdapter().extract(root)
+
+
+@pytest.mark.parametrize("info", ["{broken", "[]", '{"key": 5}', '{"key": "AAAA"}'])
+def test_a_game_whose_key_cannot_be_read_is_refused(tmp_path, pgmmv_game, info):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    (root / INFO).write_text(info, encoding="utf-8")
+    with pytest.raises(InvalidProject, match="info.json cannot be read"):
+        PgmmvAdapter().extract(root)
+    with pytest.raises(InvalidProject, match="info.json cannot be read"):
+        PgmmvAdapter.unpack_images(root, tmp_path / "unpacked" / "img")
+
+
+def test_a_truncated_project_json_is_refused(tmp_path, pgmmv_game):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    (root / PROJECT).write_bytes((root / PROJECT).read_bytes()[:-1])
+    with pytest.raises(InvalidProject, match="truncated"):
         PgmmvAdapter().extract(root)
 
 
@@ -258,6 +275,7 @@ def test_the_pictures_unpack_decrypted_and_patched_ones_from_their_originals(tmp
     patched = root / IMAGES / "3.png"
     patched.replace(backup_path(patched))
     patched.write_bytes(pgmmv_crypto.encrypt(b"translated", KEY))
+    _write_record(root, sha256_of(backup_path(patched)), sha256_of(patched), f"{IMAGES}/3.png")
     (root / IMAGES / "notes.txt").write_text("not a picture")
     out = tmp_path / "unpacked" / "img"
     PgmmvAdapter.unpack_images(root, out)
@@ -266,6 +284,41 @@ def test_the_pictures_unpack_decrypted_and_patched_ones_from_their_originals(tmp
     }
     assert unpacked == {"1.png": b"one", "3.png": b"three", "ui/2.jpg": b"two"}
     assert PgmmvAdapter.packed_archive(root / "player.exe") == root / IMAGES
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_a_picture_beside_a_backup_that_is_not_its_original_is_refused(
+    tmp_path, pgmmv_game, recorded
+):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    _pictures(root, {"1.png": b"translated"})
+    picture = root / IMAGES / "1.png"
+    backup_path(picture).write_bytes(b"another picture")
+    if recorded:
+        _write_record(root, "0" * 64, sha256_of(picture), f"{IMAGES}/1.png")
+    out = tmp_path / "unpacked" / "img"
+    with pytest.raises(InvalidProject, match="1.png may carry a patch"):
+        PgmmvAdapter.unpack_images(root, out)
+    assert not out.exists()
+
+
+def test_a_scan_cancelled_beside_another_leaves_that_one_whole(tmp_path, pgmmv_game):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    _pictures(root, {"1.png": b"one", "2.png": b"two"})
+    out = tmp_path / "unpacked" / "img"
+
+    class Cancelled:
+        def raise_if_cancelled(self) -> None:
+            raise JobCancelled("stopped")
+
+    class ScansAgain:
+        def publish(self, event: ProgressEvent) -> None:
+            with pytest.raises(JobCancelled):
+                PgmmvAdapter.unpack_images(root, out, token=Cancelled())
+
+    PgmmvAdapter.unpack_images(root, out, ScansAgain())
+    assert sorted(path.name for path in out.iterdir()) == ["1.png", "2.png"]
+    assert sorted(path.name for path in out.parent.iterdir()) == ["img", "img.sha256"]
 
 
 def test_an_unreadable_picture_is_skipped_and_the_rest_unpack(tmp_path, pgmmv_game):
@@ -319,9 +372,16 @@ def test_pictures_are_unpacked_again_once_the_key_is_corrected(tmp_path, pgmmv_g
     assert (out / "1.png").read_bytes() == b"one"
 
 
-@pytest.mark.parametrize("linked", [f"{IMAGES}/ui/1.png", f"{IMAGES}/ui/1.png.bak", INFO])
+@pytest.mark.parametrize(
+    ("linked", "said"),
+    [
+        (f"{IMAGES}/ui/1.png", "is a link"),
+        (f"{IMAGES}/ui/1.png.bak", "may carry a patch"),
+        (INFO, "is a link"),
+    ],
+)
 def test_a_file_that_is_a_link_is_not_read_for_the_pictures(
-    tmp_path, pgmmv_game, symlink, linked
+    tmp_path, pgmmv_game, symlink, linked, said
 ):
     root = pgmmv_game(tmp_path / "game", game_project())
     _pictures(root, {"ui/1.png": b"one", "ui/1.png.bak": b"original"})
@@ -329,7 +389,7 @@ def test_a_file_that_is_a_link_is_not_read_for_the_pictures(
         (root / IMAGES / "ui" / "1.png.bak").unlink()
     symlink(root / linked, (root / linked).replace(tmp_path / "outside"))
     out = tmp_path / "unpacked" / "img"
-    with pytest.raises(InvalidProject, match="is a link"):
+    with pytest.raises(InvalidProject, match=said):
         PgmmvAdapter.unpack_images(root, out)
     assert not out.exists()
 

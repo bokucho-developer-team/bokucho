@@ -549,7 +549,7 @@ def _pgmmv_fills(units: Sequence[TextUnit], root: Path) -> list:
 def _pgmmv_patch(project: Project, work: Path, token: CancellationToken) -> Patch:
     """A recipe the player's patcher injects into the player's own ``project.json``, with the
     game fonts the translation is drawn in filled and the translated pictures encrypted."""
-    from bokucho.engines.pgmmv import IMAGES, PROJECT, game_root
+    from bokucho.engines.pgmmv import IMAGES, PROJECT, game_root, unlinked
     from bokucho.images import IMAGES_STRINGS_FILE
 
     root = game_root(resolve_game_path(project))
@@ -560,8 +560,10 @@ def _pgmmv_patch(project: Project, work: Path, token: CancellationToken) -> Patc
     if stray := [name for name in pictures if not (root / name).is_file()]:
         raise ReleaseBlocked("The game holds no picture named " + ", ".join(stray[:3]))
     names = [PROJECT, *(fill.base for fill in fills), *pictures]
-    patched = [name for name in names if backup_path(root / name).is_file()]
-    if os.path.lexists(root / RECORD):  # a link pointing nowhere too
+    originals = {name: unlinked(root, root / name) for name in names}
+    # A link pointing nowhere counts too.
+    patched = [name for name, path in originals.items() if os.path.lexists(backup_path(path))]
+    if os.path.lexists(root / RECORD):
         patched.append(RECORD)
     if patched:
         raise ReleaseBlocked(
@@ -570,7 +572,7 @@ def _pgmmv_patch(project: Project, work: Path, token: CancellationToken) -> Patc
             "the original files."
         )
     files = tuple(
-        _unchanged(name, (root / name).stat().st_size, sha256_of(root / name)) for name in names
+        _unchanged(name, path.stat().st_size, sha256_of(path)) for name, path in originals.items()
     )
     metadata = {
         "engine": "pgmmv",

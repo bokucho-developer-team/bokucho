@@ -61,6 +61,7 @@ _OTHER_RECORD = (
     f"遊戲資料夾裡有其他補丁留下的還原紀錄「{RECORD}」。請先用那個補丁還原；"
     "如果已經沒有那個補丁，請把這個檔案移到別處，再試一次。"
 )
+_UNFILLED = "這些字型補不上缺的字，遊戲裡可能有字顯示不出來：{names}。翻譯已經照常套用。"
 _OTHER_VERSION = "遊戲裡已經套用了另一個版本的翻譯補丁：請先按「還原」，再按「套用」。"
 _OTHER_FILE = (
     "遊戲資料夾裡已經有「{name}」，而且內容不同（可能是其他補丁的檔案）。"
@@ -313,7 +314,23 @@ def _left_by_a_restore(folder: Path) -> bool:
     )
 
 
-def _mark_as_a_restores(folder: Path, patch: Patch) -> tuple[list[dict[str, str]], dict[str, str]]:
+def _still_replaced(folder: Path, record: dict[str, Any]) -> dict[str, str]:
+    """The original's digest of each file whose replacement by the recorded patch is in place."""
+    compiled, originals = record.get("compiled"), record.get("originals")
+    if not isinstance(compiled, dict) or not isinstance(originals, dict):
+        return {}
+    return {
+        name: original
+        for name, original in originals.items()
+        if isinstance(original, str)
+        and compiled.get(name, original) != original
+        and holds(folder, name, compiled[name])
+    }
+
+
+def _mark_as_a_restores(
+    folder: Path, patch: Patch
+) -> tuple[list[dict[str, str]], dict[str, str], dict[str, str]]:
     """Mark another version's record, or a damaged one, as one a restore is taking away.
 
     Marked before any original goes back: a restore stopped partway, whatever stops it,
@@ -325,17 +342,18 @@ def _mark_as_a_restores(folder: Path, patch: Patch) -> tuple[list[dict[str, str]
 
     Returns what the record lists as added, from this one read: read again, a record that
     cannot be read lists nothing, and what it added would stay with no record of it. With
-    it, what an earlier restore is still to put back besides this patch's own originals.
+    it, what is still to go back besides this patch's own originals, and of that, what the
+    recorded patch replaced and this restore puts back.
     """
     try:
         record = read_record(folder)
     except FileNotFoundError:
-        return [], {}
+        return [], {}, {}
     except ValueError:  # not JSON: what it listed is unknown, and the restore says so
         record = None
     listed = _entries(record)
     if isinstance(record, dict) and _own_record(folder, patch):
-        return listed, {}
+        return listed, {}, {}
     document = record if isinstance(record, dict) else {}
     # What an earlier restore was putting back stays named: marked afresh, a patch putting
     # back none of it could finish the record while that restore's translation stays.
@@ -346,9 +364,11 @@ def _mark_as_a_restores(folder: Path, patch: Patch) -> tuple[list[dict[str, str]
         # Another original is to go back where this patch would put its own: named over,
         # that one would read as back once this one is.
         raise PatchError(_OTHER_RECORD)
-    document = {**document, "added": listed, "restoring": {**earlier, **mine}}
+    replaced = {n: d for n, d in _still_replaced(folder, document).items() if n not in mine}
+    others = {**replaced, **{n: d for n, d in earlier.items() if n not in mine}}
+    document = {**document, "added": listed, "restoring": {**others, **mine}}
     _rewrite(folder / RECORD, json.dumps(document).encode("utf-8"))
-    return listed, {name: digest for name, digest in earlier.items() if name not in mine}
+    return listed, others, replaced
 
 
 def describe(found: FolderState, patch: Patch) -> str:
@@ -1154,7 +1174,7 @@ def _restore(folder: Path, patch: Patch, log: Log | None) -> list[str]:
         if (folder / item.name).exists():
             _require_not_in_use(folder / item.name)
     try:
-        listed, others = _mark_as_a_restores(folder, patch)
+        listed, others, replaced = _mark_as_a_restores(folder, patch)
         # Marked, the record reads as whole: no later restore finds it damaged.
         if damaged:
             _report(log, _DAMAGED_RECORD_RESTORING)
@@ -1163,6 +1183,9 @@ def _restore(folder: Path, patch: Patch, log: Log | None) -> list[str]:
             if _backup_is_original(folder, item):
                 target = folder / item.name
                 os.replace(backup_path(target), target)
+        for name, digest in replaced.items():
+            if holds(folder, f"{name}.bak", digest):
+                os.replace(folder / f"{name}.bak", folder / name)
     except PermissionError as error:
         raise _refusal(error, folder) from error
     except FileExistsError as error:
@@ -1213,8 +1236,22 @@ def _recipe_engine(patch: Patch) -> str:
         return str(json.loads(archive.read("recipe.json")).get("engine", ""))
 
 
+def unfilled_message(patch: Patch, folder: Path) -> str:
+    """Names the game fonts the recipe was to fill and left as they were; empty without one."""
+    compiled = _compiled(folder, patch)
+    names = [
+        item.name
+        for item in patch.files
+        if item.name.lower().endswith(FONT_SUFFIXES)
+        and compiled.get(item.name) == item.original.sha256
+    ]
+    return _UNFILLED.format(names="、".join(names)) if names else ""
+
+
 def applied_message(patch: Patch, folder: Path | None = None) -> str:
     message = "套用完成，可以開始遊戲了。"
+    if folder is not None and (unfilled := unfilled_message(patch, folder)):
+        message += f"\n{unfilled}"
     if patch.mount is not None:
         return message + "\n需要還原時，請再次開啟此補丁並按「還原」。"
     names = [item.name for item in patch.added]

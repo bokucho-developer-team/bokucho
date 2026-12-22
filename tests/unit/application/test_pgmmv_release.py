@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -15,7 +16,7 @@ from fontTools.ttLib import TTFont
 
 from bokucho.application import proxy_font, rgss_font
 from bokucho.application.assets import save_image_units
-from bokucho.application.errors import ReleaseBlocked
+from bokucho.application.errors import InvalidProject, ReleaseBlocked
 from bokucho.application.projects import extract_text, resolve_game_root, unpack_game_images
 from bokucho.application.release import release_patcher
 from bokucho.engines import pgmmv_crypto
@@ -23,7 +24,8 @@ from bokucho.engines.pgmmv import IMAGES, INFO, PROJECT
 from bokucho.infrastructure.factories import make_engine_adapter
 from bokucho.model import StringFile, TextUnit
 from bokucho.patcher import core
-from bokucho.patcher.payload import read_patch
+from bokucho.patcher.__main__ import main
+from bokucho.patcher.payload import patch_executable, read_patch
 from bokucho.project import Project
 
 FONT = "Resources/fonts/Maru.ttf"
@@ -120,12 +122,15 @@ def test_the_applied_patch_translates_fills_and_restores(released, tmp_path):
     assert _texts(player / PROJECT) == ["日本\n檔案", "分數"]
     assert pgmmv_crypto.is_encrypted((player / PROJECT).read_bytes())
     assert ord("檔") in TTFont(player / FONT).getBestCmap()
+    assert FONT not in core.applied_message(patch, player)
     core.restore(player, patch)
     assert (player / PROJECT).read_bytes() == (game / PROJECT).read_bytes()
     assert (player / FONT).read_bytes() == (game / FONT).read_bytes()
 
 
-def test_a_font_that_could_not_be_filled_still_reads_as_applied(released, tmp_path, monkeypatch):
+def test_a_font_that_could_not_be_filled_still_reads_as_applied(
+    released, tmp_path, monkeypatch, capsys
+):
     project, game, stub = released
     patch = _release(project, stub)
     player = tmp_path / "player"
@@ -135,7 +140,11 @@ def test_a_font_that_could_not_be_filled_still_reads_as_applied(released, tmp_pa
         raise ValueError("no room for another glyph")
 
     monkeypatch.setattr(proxy_font, "merged_font", unmergeable)
-    core.apply(player, patch)
+    executable = tmp_path / "patcher.exe"
+    executable.write_bytes(patch_executable(b"MZ", patch))
+    assert main([str(executable), "--apply", str(player)]) == 0
+    assert FONT in capsys.readouterr().err
+    assert FONT in core.applied_message(patch, player)
     assert (player / FONT).read_bytes() == (game / FONT).read_bytes()
     assert core.inspect(player, patch) == core.FolderState(core.State.PATCHED, True)
     record = (player / core.RECORD).read_bytes()
@@ -248,6 +257,77 @@ def test_a_translated_picture_is_applied_encrypted_and_restored(released, tmp_pa
     assert pgmmv_crypto.decrypt(applied, KEY) == b"lettered plate"
     core.restore(player, patch)
     assert (player / NAME_PLATE).read_bytes() == (game / NAME_PLATE).read_bytes()
+
+
+def test_restoring_with_another_release_puts_back_what_only_the_installed_one_replaced(
+    released, tmp_path
+):
+    project, game, stub = released
+    other = _release(project, stub)
+    _with_a_translated_picture(project, game)
+    installed = _release(project, stub)
+    player = tmp_path / "player"
+    shutil.copytree(game, player)
+    core.apply(player, installed)
+    assert core.inspect(player, other).restorable
+    core.restore(player, other)
+    originals = {p.relative_to(game): p.read_bytes() for p in game.rglob("*") if p.is_file()}
+    assert {
+        p.relative_to(player): p.read_bytes() for p in player.rglob("*") if p.is_file()
+    } == originals
+
+
+def test_another_release_keeps_the_record_of_a_picture_it_cannot_put_back(released, tmp_path):
+    project, game, stub = released
+    other = _release(project, stub)
+    _with_a_translated_picture(project, game)
+    installed = _release(project, stub)
+    player = tmp_path / "player"
+    shutil.copytree(game, player)
+    core.apply(player, installed)
+    backup = core.backup_path(player / NAME_PLATE)
+    original = backup.read_bytes()
+    backup.unlink()
+    with pytest.raises(core.PatchError):
+        core.restore(player, other)
+    backup.write_bytes(original)
+    core.restore(player, installed)
+    assert (player / NAME_PLATE).read_bytes() == original
+    assert not (player / core.RECORD).exists()
+
+
+@pytest.mark.parametrize("linked", [PROJECT, NAME_PLATE])
+def test_a_game_file_that_is_a_link_is_not_released(released, tmp_path, symlink, linked):
+    project, game, stub = released
+    _with_a_translated_picture(project, game)
+    symlink(game / linked, (game / linked).replace(tmp_path / "outside"))
+    with pytest.raises(InvalidProject, match="is a link"):
+        _release(project, stub)
+
+
+def test_a_backup_that_is_a_link_to_nowhere_stops_the_release(released, tmp_path, symlink):
+    project, game, stub = released
+    _with_a_translated_picture(project, game)
+    symlink(core.backup_path(game / NAME_PLATE), tmp_path / "gone.png")
+    with pytest.raises(ReleaseBlocked, match="holds a patch already"):
+        _release(project, stub)
+
+
+def test_a_recipe_naming_a_font_outside_the_font_folder_is_refused(released):
+    project, game, stub = released
+    patch = _release(project, stub)
+    elsewhere = "Resources/Maru.ttf"
+    shutil.copyfile(game / FONT, game / elsewhere)
+    changed = io.BytesIO()
+    with ZipFile(io.BytesIO(patch.recipe)) as recipe, ZipFile(changed, "w") as out:
+        for name in recipe.namelist():
+            data = recipe.read(name)
+            if name == "recipe.json":
+                data = data.replace(FONT.encode(), elsewhere.encode())
+            out.writestr(name, data)
+    files = tuple(replace(f, name=elsewhere) if f.name == FONT else f for f in patch.files)
+    with pytest.raises(core.PatchError, match="Not a Pixel Game Maker MV font"):
+        core.apply(game, replace(patch, files=files, recipe=changed.getvalue()))
 
 
 def test_a_picture_the_game_does_not_hold_is_not_released(released):

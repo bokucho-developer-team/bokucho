@@ -9,6 +9,7 @@ import shutil
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from bokucho.application.contracts import (
     CancellationToken,
@@ -45,7 +46,7 @@ def game_root(game_path: Path) -> Path:
     raise InvalidProject(f"No Pixel Game Maker MV game here: {folder / PROJECT} is missing.")
 
 
-def _unlinked(root: Path, path: Path) -> Path:
+def unlinked(root: Path, path: Path) -> Path:
     """``path``, refused when a link leads it out of the game folder."""
     if (link := link_on_the_way(root, path)) is not None:
         raise InvalidProject(
@@ -57,37 +58,46 @@ def _unlinked(root: Path, path: Path) -> Path:
 
 def resource_key(root: Path) -> bytes | None:
     """The game's resource key, or None when ``info.json`` holds none."""
-    info = _unlinked(root, root / INFO)
-    return pgmmv_crypto.game_key(info.read_bytes()) if info.is_file() else None
+    info = unlinked(root, root / INFO)
+    if not info.is_file():
+        return None
+    try:
+        return pgmmv_crypto.game_key(info.read_bytes())
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise InvalidProject(f"{INFO} cannot be read: {exc}") from exc
 
 
-def original_project(root: Path) -> Path:
-    """The game's own ``project.json``: the backup while a patch's translation is in place."""
-    path = _unlinked(root, root / PROJECT)
+def original_file(root: Path, name: str) -> Path:
+    """The game's own file at ``name``: its backup while a patch's translation is in place."""
+    path = unlinked(root, root / name)
     backup = backup_path(path)
+    backed_up = os.path.lexists(backup)
+    compiled = recorded(root, name, "compiled")
+    if compiled is None and not backed_up:
+        return path
     digest = sha256_of(path)
-    original = recorded(root, PROJECT, "originals")
+    original = recorded(root, name, "originals")
     if digest == original:
         return path
-    if digest == recorded(root, PROJECT, "compiled"):
-        if original and holds(root, f"{PROJECT}.bak", original):
+    if digest == compiled:
+        if original and holds(root, f"{name}.bak", original):
             return backup
-    elif not os.path.lexists(backup) or holds(root, f"{PROJECT}.bak", digest):
+    elif not backed_up or holds(root, f"{name}.bak", digest):
         return path
     raise InvalidProject(
-        f"{PROJECT} may carry a patch. Restore the original game first; if the game was "
+        f"{name} may carry a patch. Restore the original game first; if the game was "
         f"updated since, move {backup.name} away."
     )
 
 
 def load_project(root: Path) -> tuple[dict[str, Any], bool]:
     """The game's own ``project.json`` as data, and whether the game keeps it encrypted."""
-    data = original_project(root).read_bytes()
+    data = original_file(root, PROJECT).read_bytes()
     encrypted = pgmmv_crypto.is_encrypted(data)
-    plain = pgmmv_crypto.decrypt(data, resource_key(root)) if encrypted else data
+    key = resource_key(root) if encrypted else None
     try:
-        return json.loads(plain.decode("utf-8-sig")), encrypted
-    except (UnicodeDecodeError, ValueError) as exc:
+        return json.loads(pgmmv_crypto.decrypt(data, key).decode("utf-8-sig")), encrypted
+    except ValueError as exc:
         raise InvalidProject(f"{PROJECT} cannot be read: {exc}") from exc
 
 
@@ -135,15 +145,40 @@ def original_pictures(root: Path) -> list[tuple[str, Path]]:
     pictures = []
     for path in sorted(folder.rglob("*")):
         if path.is_file() and path.suffix.lower() in _PICTURES:
-            backup = backup_path(path)
-            source = _unlinked(root, backup if backup.is_file() else path)
-            pictures.append((path.relative_to(folder).as_posix(), source))
+            name = path.relative_to(folder).as_posix()
+            pictures.append((name, original_file(root, f"{IMAGES}/{name}")))
     return pictures
 
 
 def _unpack_picture(source: Path, target: Path, key: bytes | None) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(pgmmv_crypto.decrypt(source.read_bytes(), key))
+
+
+def _unpack_pictures(
+    pictures: list[tuple[str, Path]],
+    folder: Path,
+    key: bytes | None,
+    sink: ProgressSink,
+    token: CancellationToken,
+) -> None:
+    """Write each picture, decrypted, to ``folder``; one that is damaged is left out."""
+    total = len(pictures)
+    for index, (name, path) in enumerate(pictures, start=1):
+        token.raise_if_cancelled()
+        event = ProgressEvent("engine.unpack", index, total, "engine.unpack.progress", detail=name)
+        try:
+            _unpack_picture(path, folder / name, key)
+        except ValueError as exc:
+            event = ProgressEvent(
+                "engine.unpack",
+                index,
+                total,
+                "engine.unpack.entry.skipped",
+                level=ProgressLevel.WARNING,
+                detail=f"{name}: {exc}",
+            )
+        sink.publish(event)
 
 
 class PgmmvAdapter(EngineAdapter):
@@ -186,30 +221,17 @@ class PgmmvAdapter(EngineAdapter):
         stamp = hashlib.sha256(json.dumps(read_with).encode()).hexdigest()
         if unpacked_from(destination, stamp):
             return
-        staging = destination.with_name(f"{destination.name}.partial")
-        shutil.rmtree(staging, ignore_errors=True)
+        # Scans of one project may overlap, so each fills a folder of its own.
+        staging = destination.with_name(f"{destination.name}.{uuid4().hex}.partial")
         staging.mkdir(parents=True)
-        for index, (name, path) in enumerate(pictures, start=1):
-            token.raise_if_cancelled()
-            total = len(pictures)
-            event = ProgressEvent(
-                "engine.unpack", index, total, "engine.unpack.progress", detail=name
-            )
-            try:
-                _unpack_picture(path, staging / name, key)
-            except ValueError as exc:
-                event = ProgressEvent(
-                    "engine.unpack",
-                    index,
-                    total,
-                    "engine.unpack.entry.skipped",
-                    level=ProgressLevel.WARNING,
-                    detail=f"{name}: {exc}",
-                )
-            sink.publish(event)
-        if destination.exists():
-            shutil.rmtree(destination)
-        staging.replace(destination)
+        try:
+            _unpack_pictures(pictures, staging, key, sink, token)
+            unpacked_stamp(destination).unlink(missing_ok=True)
+            if destination.exists():
+                shutil.rmtree(destination)
+            staging.replace(destination)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
         unpacked_stamp(destination).write_text(stamp, encoding="ascii")
 
     def extract(

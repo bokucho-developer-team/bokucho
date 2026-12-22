@@ -226,7 +226,7 @@ def _compile_pgmmv(
 ) -> tuple[dict[str, Path], tuple[PatchAdded, ...]]:
     """The player's own ``project.json`` translated, each game font the recipe fills, and each
     picture it carries."""
-    from bokucho.engines.pgmmv import IMAGES, PROJECT, PgmmvAdapter, resource_key
+    from bokucho.engines.pgmmv import FONTS, IMAGES, PROJECT, PgmmvAdapter, resource_key
 
     fills = metadata.get("fills") or []
     images = metadata.get("images") or []
@@ -235,6 +235,9 @@ def _compile_pgmmv(
         raise ValueError(
             "A Pixel Game Maker MV recipe must name project.json, its fonts and its pictures."
         )
+    for fill in fills:
+        if not fill["base"].startswith(f"{FONTS}/") or not fill["base"].lower().endswith(".ttf"):
+            raise ValueError(f"Not a Pixel Game Maker MV font: {fill['base']}")
     for name in images:
         if not name.startswith(f"{IMAGES}/") or Path(name).suffix.lower() not in IMAGE_SUFFIXES:
             raise ValueError(f"Not a Pixel Game Maker MV picture: {name}")
