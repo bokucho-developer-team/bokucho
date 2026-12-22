@@ -10,7 +10,7 @@ import pytest
 from bokucho.application.contracts import ProgressEvent
 from bokucho.application.errors import InvalidProject
 from bokucho.detect import detect
-from bokucho.engines import pgmmv_crypto
+from bokucho.engines import pgmmv, pgmmv_crypto
 from bokucho.engines.pgmmv import IMAGES, PROJECT, PgmmvAdapter, game_root
 from bokucho.model import TextUnit
 from bokucho.patcher.core import backup_path
@@ -148,6 +148,13 @@ def test_a_project_without_text_is_refused(tmp_path, pgmmv_game):
         PgmmvAdapter().extract(pgmmv_game(tmp_path / "game", project))
 
 
+def test_text_beside_a_backup_no_record_explains_is_not_extracted(tmp_path, pgmmv_game):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    backup_path(root / PROJECT).write_bytes(b"another file")
+    with pytest.raises(InvalidProject, match="may carry a patch"):
+        PgmmvAdapter().extract(root)
+
+
 def _units(root: Path, targets: dict[str, str]) -> list[TextUnit]:
     units = PgmmvAdapter().extract(root)
     for unit in units:
@@ -215,6 +222,23 @@ def test_an_unreadable_picture_is_skipped_and_the_rest_unpack(tmp_path, pgmmv_ga
         "engine.unpack.progress",
         "engine.unpack.entry.skipped",
     ]
+
+
+def test_pictures_a_disk_error_cut_short_are_unpacked_again(tmp_path, pgmmv_game, monkeypatch):
+    root = pgmmv_game(tmp_path / "game", game_project())
+    _pictures(root, {"1.png": b"one"})
+    out = tmp_path / "unpacked" / "img"
+
+    def failing(*_):
+        raise PermissionError("held open")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(pgmmv, "_unpack_picture", failing)
+        with pytest.raises(PermissionError):
+            PgmmvAdapter.unpack_images(root, out)
+    assert not out.exists()
+    PgmmvAdapter.unpack_images(root, out)
+    assert (out / "1.png").read_bytes() == b"one"
 
 
 def test_the_game_is_detected_by_its_resources(tmp_path, pgmmv_game):

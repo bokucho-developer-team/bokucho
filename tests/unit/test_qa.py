@@ -251,6 +251,7 @@ def test_pgmmv_colour_and_size_tags_are_protected_and_checked():
 def test_a_pgmmv_literal_backslash_is_not_read_as_a_tag():
     assert missing_control_codes("\\\\C[1]", "\\\\C[1]", "pgmmv") == []
     assert missing_control_codes("\\\\C[1]", "C[1]", "pgmmv") == ["\\\\"]
+    assert missing_control_codes(r"\C[1]Hello", r"\\C[1]Hello", "pgmmv") == [r"\C[1]"]
 
 
 def test_other_engines_are_not_checked_for_rpg_maker_codes():

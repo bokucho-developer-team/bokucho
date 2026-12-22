@@ -13,7 +13,7 @@ from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 
-from bokucho.application import rgss_font
+from bokucho.application import proxy_font, rgss_font
 from bokucho.application.assets import save_image_units
 from bokucho.application.errors import ReleaseBlocked
 from bokucho.application.projects import extract_text, resolve_game_root, unpack_game_images
@@ -123,6 +123,38 @@ def test_the_applied_patch_translates_fills_and_restores(released, tmp_path):
     core.restore(player, patch)
     assert (player / PROJECT).read_bytes() == (game / PROJECT).read_bytes()
     assert (player / FONT).read_bytes() == (game / FONT).read_bytes()
+
+
+def test_a_font_that_could_not_be_filled_still_reads_as_applied(released, tmp_path, monkeypatch):
+    project, game, stub = released
+    patch = _release(project, stub)
+    player = tmp_path / "player"
+    shutil.copytree(game, player)
+
+    def unmergeable(*_):
+        raise ValueError("no room for another glyph")
+
+    monkeypatch.setattr(proxy_font, "merged_font", unmergeable)
+    core.apply(player, patch)
+    assert (player / FONT).read_bytes() == (game / FONT).read_bytes()
+    assert core.inspect(player, patch) == core.FolderState(core.State.PATCHED, True)
+    record = (player / core.RECORD).read_bytes()
+    core.restore(player, patch)
+    assert (player / PROJECT).read_bytes() == (game / PROJECT).read_bytes()
+    # An install stopped before its first swap leaves its record beside the originals.
+    (player / core.RECORD).write_bytes(record)
+    assert core.inspect(player, patch).state is core.State.ORIGINAL
+
+
+def test_extracting_from_a_patched_game_reads_the_original_text(released):
+    project, game, stub = released
+    core.apply(game, _release(project, stub))
+    extract_text(project, make_engine_adapter(project))
+    units = [unit for strings in project.load_string_files() for unit in strings.units]
+    assert [(unit.source, unit.target) for unit in units] == [
+        ("Hello\nthere", "日本\n檔案"),
+        ("Score", "分數"),
+    ]
 
 
 def test_a_game_carrying_a_patch_is_not_released_from(released):

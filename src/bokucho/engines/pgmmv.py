@@ -21,7 +21,7 @@ from bokucho.application.errors import InvalidProject
 from bokucho.engines import pgmmv_crypto
 from bokucho.engines.base import EngineAdapter, unpacked_from, unpacked_stamp
 from bokucho.model import Context, TextUnit
-from bokucho.patcher.core import backup_path
+from bokucho.patcher.core import backup_path, read_record, sha256_of
 
 PROJECT = "Resources/data/project.json"
 INFO = "Resources/data/info.json"
@@ -50,9 +50,30 @@ def resource_key(root: Path) -> bytes | None:
     return pgmmv_crypto.game_key(info.read_bytes()) if info.is_file() else None
 
 
-def load_project(root: Path) -> tuple[dict[str, Any], bool]:
-    """``project.json`` as data, and whether the game keeps it encrypted."""
-    data = (root / PROJECT).read_bytes()
+def original_project(root: Path) -> Path:
+    """The game's own ``project.json``: the backup while a patch's translation is in place."""
+    path = root / PROJECT
+    backup = backup_path(path)
+    try:
+        record = read_record(root)
+    except (OSError, ValueError):
+        record = None
+    compiled = record.get("compiled") if isinstance(record, dict) else None
+    translated = isinstance(compiled, dict) and compiled.get(PROJECT) == sha256_of(path)
+    if translated and backup.is_file():
+        return backup
+    if translated or backup.exists():
+        raise InvalidProject(
+            f"{PROJECT} may carry a patch. Restore the original game first; if the game was "
+            f"updated since, move {backup.name} away."
+        )
+    return path
+
+
+def load_project(root: Path, path: Path | None = None) -> tuple[dict[str, Any], bool]:
+    """``project.json``, or the copy of it at ``path``, as data, and whether the game keeps
+    it encrypted."""
+    data = (path or root / PROJECT).read_bytes()
     encrypted = pgmmv_crypto.is_encrypted(data)
     plain = pgmmv_crypto.decrypt(data, resource_key(root)) if encrypted else data
     try:
@@ -166,7 +187,7 @@ class PgmmvAdapter(EngineAdapter):
             )
             try:
                 _unpack_picture(path, staging / name, key)
-            except (OSError, ValueError) as exc:
+            except ValueError as exc:
                 event = ProgressEvent(
                     "engine.unpack",
                     index,
@@ -188,7 +209,8 @@ class PgmmvAdapter(EngineAdapter):
         token: CancellationToken = _NEVER_CANCELLED,
     ) -> list[TextUnit]:
         del sink
-        project, _ = load_project(game_root(game_path))
+        root = game_root(game_path)
+        project, _ = load_project(root, original_project(root))
         token.raise_if_cancelled()
         locale = main_locale(project)
         fonts = font_files(project, locale)

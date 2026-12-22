@@ -91,11 +91,11 @@ def missing_control_codes(source: str, target: str, engine: str) -> list[str]:
     pattern = ENGINE_CONTROL_CODES.get(engine_family(engine))
     if pattern is None:
         return []
-    remaining = target
+    kept = Counter(pattern.findall(target))
     missing: list[str] = []
     for code in pattern.findall(source):
-        if code in remaining:
-            remaining = remaining.replace(code, "", 1)
+        if kept[code]:
+            kept[code] -= 1
         else:
             missing.append(code)
     return missing

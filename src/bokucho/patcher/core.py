@@ -134,6 +134,20 @@ def _names(patch: Patch) -> str:
     return "、".join(names)
 
 
+def _compiled(folder: Path, patch: Patch) -> dict[str, Any]:
+    """The digest of each file the record says this patch's recipe compiled here."""
+    if patch.recipe is None:
+        return {}
+    try:
+        record = read_record(folder)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(record, dict) or record.get("recipe") != _digest(patch.recipe):
+        return {}
+    compiled = record.get("compiled")
+    return compiled if isinstance(compiled, dict) else {}
+
+
 def _file_state(folder: Path, item: PatchedFile, patch: Patch) -> State:
     target = folder / item.name
     if _link_on_the_way(folder, target) is not None:
@@ -145,16 +159,8 @@ def _file_state(folder: Path, item: PatchedFile, patch: Patch) -> State:
         return State.ORIGINAL
     if item.patched is not None and digest == item.patched.sha256:
         return State.PATCHED
-    if patch.recipe is not None:
-        try:
-            record = read_record(folder)
-            if (
-                record.get("recipe") == _digest(patch.recipe)
-                and record.get("compiled", {}).get(item.name) == digest
-            ):
-                return State.PATCHED
-        except (OSError, ValueError, AttributeError):
-            pass
+    if _compiled(folder, patch).get(item.name) == digest:
+        return State.PATCHED
     return State.UNKNOWN
 
 
@@ -211,7 +217,14 @@ def inspect(folder: Path, patch: Patch) -> FolderState:
             link = _link_on_the_way(folder, folder / item.name)
             assert link is not None
             return FolderState(State.LINKED, False, link.relative_to(folder).as_posix())
-    states = set(each.values())
+    # A file the recipe compiled to its original reads the same applied or not: the others tell.
+    compiled = _compiled(folder, patch)
+    unchanged = {i.name for i in patch.files if compiled.get(i.name) == i.original.sha256}
+    states = {
+        state
+        for name, state in each.items()
+        if state is not State.ORIGINAL or name not in unchanged
+    } or set(each.values())
     if states == {State.ORIGINAL} and _add_only(patch):
         assert patch.recipe is not None
         try:
