@@ -32,10 +32,8 @@
         });
     }
 
-    function translateDisplay(owner, method, entries) {
-        var original = owner[method];
-        if (!original || !entries.length) return;
-        var rules = entries.map(function (entry) {
+    function displayRules(entries, wholeRow) {
+        return entries.map(function (entry) {
             var parts = entry[1].split(/%\d+/).map(function (s) {
                 return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
             });
@@ -45,13 +43,19 @@
                 : "([^\\r\\n]{1,80}?)(?=(?:\\\\[A-Za-z]+(?:\\[[^\\]\\r\\n]*\\])?)*(?:[\\r\\n]|$))";
             var pattern = parts.length ? parts.join("([^\\r\\n]{1,80}?)") + last + tail : tail;
             // A trailing placeholder's lookahead already ends the row before its reset codes.
-            if (method === "drawTrait") pattern = "^" + pattern + (tail ? "$" : "");
+            if (wholeRow) pattern = "^" + pattern + (tail ? "$" : "");
             return {
                 pattern: new RegExp(pattern, "g"),
                 numbers: (entry[1].match(/%\d+/g) || []).map(function (t) { return t.slice(1); }),
                 target: entry[2],
             };
         });
+    }
+
+    function translateDisplay(owner, method, entries) {
+        var original = owner[method];
+        if (!original || !entries.length) return;
+        var rules = displayRules(entries, method === "drawTrait");
         owner[method] = function (value) {
             if (typeof value === "string") arguments[0] = translateText(rules, value);
             return original.apply(this, arguments);
@@ -100,6 +104,22 @@
                     return e[0] !== "SceneCustomMenuEx";
                 }));
             }
+        }
+        if (text.message && typeof MIRA !== "undefined") {
+            // Events copy these into a variable and show it in a message window.
+            var messages = displayRules(text.message);
+            ["getTextLowStamina", "getTextLowestStamina"].forEach(function (method) {
+                var original = MIRA[method];
+                if (original) MIRA[method] = function () {
+                    return translateText(messages, original.apply(this, arguments));
+                };
+            });
+            var dedicate = MIRA.applyDedicateEffect;
+            if (dedicate) MIRA.applyDedicateEffect = function () {
+                var result = dedicate.apply(this, arguments);
+                if (result) result.message = translateText(messages, result.message);
+                return result;
+            };
         }
         if (text.UskMiraTerms && typeof USKTERMS !== "undefined") {
             // Other plugins read the original terms during boot before any scene displays them.

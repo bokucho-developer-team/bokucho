@@ -19,6 +19,8 @@ _TEXT_TABLES = {
     "UskMiraCoordinate": ("TEXT_WEAR", "TEXT_LEGCOLOR"),
 }
 _DISPLAY_PLUGINS = {"SceneCustomMenuEx", "UskBattleWindowEx", "UskMiraStatusEX"}
+# UskMiraStatusEX hands these to events, which show them in message windows.
+_EVENT_MESSAGES = {"TEXT_LOW_STAMINA", "TEXT_LOWEST_STAMINA", "TEXT_DEDICATE_MESSAGE"}
 _CONSTANT = re.compile(r'^\s*const (TEXT_\w+)\s*=\s*("(?:[^"\\\n]|\\.)+");?\s*$', re.M)
 _LITERAL = re.compile(r'^\s*(\w+)\s*:\s*("(?:[^"\\]|\\.)*")\s*,?\s*(?://.*)?$', re.M)
 _ID = re.compile(r"[\w.-]+", re.ASCII)
@@ -324,7 +326,8 @@ def _terms(data: Path, name: str) -> Iterator[Slot]:
         for key, literal in labels.items():
             text = _decode(literal) or ""
             if len(text) > 1 and re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
-                yield Slot(f"{name}:{key}", "term", text, key=key, tags=(name, "display"))
+                route = "message" if key in _EVENT_MESSAGES else "display"
+                yield Slot(f"{name}:{key}", "term", text, key=key, tags=(name, route))
         if name not in _TEXT_TABLES:
             return
     if name == "UskUniqueLog":

@@ -263,6 +263,37 @@ def test_status_arrays_and_equipment_traits_extract_only_display_values(game):
     }
 
 
+def test_status_messages_handed_to_events_are_kept_apart_from_log_text(game, tmp_path):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    payload[1].append({"name": "UskMiraStatusEX", "status": True, "parameters": {}})
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    (game / "js/plugins/UskMiraStatusEX.js").write_text(
+        'const TEXT_LOW_STAMINA = "疲れてきた……";\n'
+        'const TEXT_LOWEST_STAMINA = "動けない……！\\nもう限界……！";\n'
+        'const TEXT_DEDICATE_MESSAGE = "%1の加護を得た！";\n'
+        'const TEXT_TAKEOFF = "服を脱いだ";', encoding="utf-8",
+    )
+    messages = {
+        "疲れてきた……": "累了……", "動けない……！\nもう限界……！": "動不了……！\n到極限了……！",
+        "%1の加護を得た！": "獲得%1的祝福！",
+    }
+    logged = {"服を脱いだ": "脫下了衣服"}
+    targets = messages | logged
+    adapter = RpgMakerAdapter()
+    units = [u for u in adapter.extract(game) if "UskMiraStatusEX" in u.context.tags]
+    for unit in units:
+        unit.target = targets[unit.source]
+    adapter.inject(units, game, tmp_path / "out")
+    script = (tmp_path / "out/js/plugins.js").read_text(encoding="utf-8")
+    [changes] = [
+        json.loads(line.strip().removeprefix("var text = ").removesuffix(";"))
+        for line in script.splitlines() if line.strip().startswith("var text = ")
+    ]
+    routed = {route: {row[1]: row[2] for row in rows} for route, rows in changes.items()}
+    assert routed == {"display": logged, "message": messages}
+
+
 def test_display_translations_keep_the_source_placeholders(game, tmp_path):
     registry = game / "js/plugins.js"
     payload = load_registry(registry)

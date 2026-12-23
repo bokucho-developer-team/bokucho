@@ -101,6 +101,36 @@ test("MZ display translations keep log values, control codes and drawing argumen
   expect(log.forcedAddLog("戦闘開始", "log")).toEqual(["消費 5", "log"]);
 });
 
+test("MZ messages handed to events are translated before a message window or the log shows them", () => {
+  const overlay = readFileSync(
+    new URL("../../src/bokucho/resources/patches/rpgmaker_plugins.js", import.meta.url), "utf8",
+  );
+  const mira = {
+    getTextLowStamina() { return "疲れてきた……"; },
+    getTextLowestStamina() { return "動けない……！\nもう限界……！"; },
+    applyDedicateEffect(id) { return id ? { atk: id, message: "攻撃力の加護を得た！" } : false; },
+  };
+  const context = {
+    MIRA: mira,
+    USKLOG: { forcedAddLog(text) { return text; } },
+    window: { addEventListener(event, run) { if (event === "load") run(); } },
+  };
+  const changes = {
+    display: [["UskMiraStatusEX", "挑発した！", "挑釁了！"]],
+    message: [
+      ["UskMiraStatusEX", "疲れてきた……", "疲れてきた……（累了）"],
+      ["UskMiraStatusEX", "動けない……！\nもう限界……！", "動不了……！\n到極限了……！"],
+      ["UskMiraStatusEX", "%1の加護を得た！", "獲得%1的祝福！"],
+    ],
+  };
+  runInNewContext(overlay.replace("__BOKUCHO_PLUGIN_TEXT__", JSON.stringify(changes)), context);
+  expect(mira.getTextLowStamina()).toBe("疲れてきた……（累了）");
+  expect(context.USKLOG.forcedAddLog(mira.getTextLowStamina())).toBe("疲れてきた……（累了）");
+  expect(mira.getTextLowestStamina()).toBe("動不了……！\n到極限了……！");
+  expect(mira.applyDedicateEffect(3)).toEqual({ atk: 3, message: "獲得攻撃力的祝福！" });
+  expect(mira.applyDedicateEffect(0)).toBe(false);
+});
+
 test("MZ equipment traits match a whole row and preserve signed values and drawing coordinates", () => {
   const overlay = readFileSync(
     new URL("../../src/bokucho/resources/patches/rpgmaker_plugins.js", import.meta.url), "utf8",
