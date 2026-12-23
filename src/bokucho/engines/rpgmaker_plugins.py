@@ -18,7 +18,12 @@ _TEXT_TABLES = {
     "UskMiraStatusEX": ("TEXT_ACTION_STATE",),
     "UskMiraCoordinate": ("TEXT_WEAR", "TEXT_LEGCOLOR"),
 }
-_DISPLAY_PLUGINS = {"SceneCustomMenuEx", "UskBattleWindowEx", "UskMiraStatusEX"}
+# Where the game shows each plugin's display text.
+_DISPLAY_PLUGINS = {
+    "SceneCustomMenuEx": ("window",),
+    "UskBattleWindowEx": ("window", "log"),
+    "UskMiraStatusEX": ("log",),
+}
 # UskMiraStatusEX hands these to events, which show them in message windows.
 _EVENT_MESSAGES = {"TEXT_LOW_STAMINA", "TEXT_LOWEST_STAMINA", "TEXT_DEDICATE_MESSAGE"}
 _CONSTANT = re.compile(r'^\s*const (TEXT_\w+)\s*=\s*("(?:[^"\\\n]|\\.)+");?\s*$', re.M)
@@ -45,6 +50,8 @@ _LOG_CALL = re.compile(
     rf"\s*USKLOG\.addLog\(\s*[A-Za-z_]\w*\s*\+\s*({_STRING.pattern})"
     rf"\s*\+\s*[A-Za-z_]\w*\s*\+\s*({_STRING.pattern})\s*\);?\s*"
 )
+# What can carry a template, comment or string over to the next line of a script.
+_OPEN_LINE = re.compile(r"`|/\*|\\\s*$")
 _FORCED_LOG = re.compile(r'^\s*USKLOG\.forcedAddLog\(("(?:[^"\\]|\\.)+")\);?\s*$', re.M)
 _STATUS_BLOCK = re.compile(
     r"^([ \t]*)const (TEXT_(?:PROFILE|PROVOKE|ONANI|SEX|TENTACLE|ORGASM(?:_AGAIN|_MORE|_LOG)?"
@@ -139,6 +146,7 @@ def common_event_text(commands: list[dict], address: str) -> Iterator[Slot]:
     """Display text in MZ common event metadata and battle messages."""
     header = True
     notice = None
+    plain = False
     for i, command in enumerate(commands):
         code = command.get("code")
         header = header and code == (108 if i == 0 else 408)
@@ -154,7 +162,10 @@ def common_event_text(commands: list[dict], address: str) -> Iterator[Slot]:
                         container=params, key=0, tag=tag,
                     )
         elif code in (355, 655):
-            yield from _script_text(params, f"{address}:c{i}")
+            # The game runs a 355 and the 655s after it as one script.
+            plain = (plain or code == 355) and not _OPEN_LINE.search(params[0])
+            if plain:
+                yield from _script_text(params, f"{address}:c{i}")
     if notice and notice.text.strip():
         yield notice
 
@@ -448,10 +459,23 @@ def plugin_text(
             on_error(f"{name}: {exc}")
 
 
+def _matched_in(slot: Slot) -> tuple[str, ...]:
+    """Where the running game knows this text by its source alone."""
+    name, route = slot.tags[0], slot.tags[-1]
+    if name == "UskUniqueLog":
+        return ("log",)
+    if name == "UskMiraCoordinate":
+        return (str(slot.key).partition(":")[0],)
+    if name not in _DISPLAY_PLUGINS:
+        return ()
+    return {"display": _DISPLAY_PLUGINS[name], "profile": ("window",)}.get(route, (route,))
+
+
 def plugin_script(data: Path, targets: dict[str, tuple[str, str]]) -> str:
     """Build a source-checked overlay for plugin-owned text."""
     changes: dict[str, list] = {}
     parameters: dict[tuple[str, str], tuple[dict, str]] = {}
+    matched: dict[tuple[str, str], tuple[str, str]] = {}
     pending = set(targets)
     for slot in plugin_text(data):
         if slot.address not in pending:
@@ -460,6 +484,13 @@ def plugin_script(data: Path, targets: dict[str, tuple[str, str]]) -> str:
         source, target = targets[slot.address]
         if source != slot.text:
             raise RpgMakerWriteError(f"Stale plugin text: {slot.address}")
+        for place in _matched_in(slot):
+            address, other = matched.setdefault((place, source), (slot.address, target))
+            if other != target:
+                raise RpgMakerWriteError(
+                    f"{address} and {slot.address} have the same source text, and the game "
+                    "cannot tell them apart: give both the same translation"
+                )
         if source == target:
             continue
         name = slot.tags[0]

@@ -34,17 +34,24 @@
 
     function displayRules(entries, wholeRow) {
         return entries.map(function (entry) {
-            var parts = entry[1].split(/%\d+/).map(function (s) {
+            var texts = entry[1].split(/%\d+/);
+            var parts = texts.map(function (s) {
                 return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
             });
-            var tail = parts.pop();
-            // A placeholder that ends the source holds the rest of the line before trailing control codes.
-            var last = tail ? "([^\\r\\n]{1,80}?)"
-                : "([^\\r\\n]{1,80}?)(?=(?:\\\\[A-Za-z]+(?:\\[[^\\]\\r\\n]*\\])?)*(?:[\\r\\n]|$))";
-            var pattern = parts.length ? parts.join("([^\\r\\n]{1,80}?)") + last + tail : tail;
+            var end = parts.length - 1, tail = parts[end];
+            var pattern = parts.reduce(function (head, next, i) {
+                // A placeholder holds the text up to the first occurrence of what follows it.
+                if (i < end || next && !wholeRow) {
+                    return head + "([^\\r\\n](?:(?!" + next + ")[^\\r\\n])*)" + next;
+                }
+                // One that ends the source holds the rest of the line before trailing control codes.
+                return head + "([^\\r\\n]+?)"
+                    + (next || "(?=(?:\\\\[A-Za-z]+(?:\\[[^\\]\\r\\n]*\\])?)*(?:[\\r\\n]|$))");
+            });
             // A trailing placeholder's lookahead already ends the row before its reset codes.
             if (wholeRow) pattern = "^" + pattern + (tail ? "$" : "");
             return {
+                texts: texts,
                 pattern: new RegExp(pattern, "g"),
                 numbers: (entry[1].match(/%\d+/g) || []).map(function (t) { return t.slice(1); }),
                 target: entry[2],
@@ -68,6 +75,7 @@
         for (;;) {
             var best = null;
             rules.forEach(function (rule) {
+                if (rule.texts.some(function (s) { return value.indexOf(s, at) < 0; })) return;
                 rule.pattern.lastIndex = at;
                 var match = rule.pattern.exec(value);
                 if (match && match[0] && (!best || match.index < best.match.index
@@ -105,19 +113,28 @@
                 }));
             }
         }
+        var handed = Object.create(null);
         if (text.message && typeof MIRA !== "undefined") {
             // Events copy these into a variable and show it in a message window.
             var messages = displayRules(text.message);
+            var handOver = function (message) {
+                var translated = translateText(messages, message);
+                // The log shows a message's first line break as a full-width space.
+                if (translated !== message) {
+                    handed[translated] = handed[translated.replace("\n", "\u3000")] = true;
+                }
+                return translated;
+            };
             ["getTextLowStamina", "getTextLowestStamina"].forEach(function (method) {
                 var original = MIRA[method];
                 if (original) MIRA[method] = function () {
-                    return translateText(messages, original.apply(this, arguments));
+                    return handOver(original.apply(this, arguments));
                 };
             });
             var dedicate = MIRA.applyDedicateEffect;
             if (dedicate) MIRA.applyDedicateEffect = function () {
                 var result = dedicate.apply(this, arguments);
-                if (result) result.message = translateText(messages, result.message);
+                if (result) result.message = handOver(result.message);
                 return result;
             };
         }
@@ -161,12 +178,13 @@
                 return match ? match[2] : original;
             };
         }
-        if (text.UskUniqueLog && typeof USKLOG !== "undefined" && USKLOG.forcedAddLog) {
-            var log = USKLOG.forcedAddLog;
+        if ((text.UskUniqueLog || text.message) && rawLog) {
+            var log = USKLOG.forcedAddLog, lines = text.UskUniqueLog || [];
             USKLOG.forcedAddLog = function (message) {
-                var match = text.UskUniqueLog.find(function (entry) { return entry[1] === message; });
+                // Display rules apply only to the original text, never to a finished translation.
+                if (handed[message]) return rawLog.apply(this, arguments);
+                var match = lines.find(function (entry) { return entry[1] === message; });
                 if (!match) return log.apply(this, arguments);
-                // An exact log translation is final; display rules apply only to the original text.
                 arguments[0] = match[2];
                 return rawLog.apply(this, arguments);
             };

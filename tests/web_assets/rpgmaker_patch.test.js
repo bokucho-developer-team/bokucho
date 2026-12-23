@@ -76,6 +76,7 @@ test("MZ display translations keep log values, control codes and drawing argumen
       ["UskMiraStatusEX", "Cost: %1 [%2].", "消耗 %2 點 %1。"],
       ["UskMiraStatusEX", "結果 %2 / %1。", "結果：%1，%2。"],
       ["UskMiraStatusEX", "消費 %1", "%1 消耗"],
+      ["UskMiraStatusEX", "%1は倒れた", "倒下的是%1"],
       ["SceneCustomMenuEx", "状態", "狀態"],
       ["SceneCustomMenuEx", "状態異常", "異常狀態"],
       ["SceneCustomMenuEx", "特殊：名称", "特殊名稱"],
@@ -99,6 +100,10 @@ test("MZ display translations keep log values, control codes and drawing argumen
     .toEqual(["特殊名稱：通常、名稱：毒。", 0]);
   expect(new Window().drawText("状態異常と状態", 0)).toEqual(["異常狀態と狀態", 0]);
   expect(log.forcedAddLog("戦闘開始", "log")).toEqual(["消費 5", "log"]);
+  const long = "長".repeat(100);
+  expect(new Window().drawText(`『${long}』耐性が向上`, 0)).toEqual([`『${long}』抗性提升`, 0]);
+  expect(log.forcedAddLog(`${long}は倒れた`, "log")).toEqual([`倒下的是${long}`, "log"]);
+  expect(log.forcedAddLog(`消費 ${long}\\C[0]`, "log")).toEqual([`${long} 消耗\\C[0]`, "log"]);
 });
 
 test("MZ messages handed to events are translated before a message window or the log shows them", () => {
@@ -116,17 +121,23 @@ test("MZ messages handed to events are translated before a message window or the
     window: { addEventListener(event, run) { if (event === "load") run(); } },
   };
   const changes = {
-    display: [["UskMiraStatusEX", "挑発した！", "挑釁了！"]],
+    display: [
+      ["UskMiraStatusEX", "疲れてきた……", "疲れてきた……（累了）"],
+      ["UskMiraStatusEX", "動けない……！", "動彈不得！"],
+    ],
     message: [
       ["UskMiraStatusEX", "疲れてきた……", "疲れてきた……（累了）"],
-      ["UskMiraStatusEX", "動けない……！\nもう限界……！", "動不了……！\n到極限了……！"],
+      ["UskMiraStatusEX", "動けない……！\nもう限界……！", "動けない……！\n（到極限了）"],
       ["UskMiraStatusEX", "%1の加護を得た！", "獲得%1的祝福！"],
     ],
   };
   runInNewContext(overlay.replace("__BOKUCHO_PLUGIN_TEXT__", JSON.stringify(changes)), context);
+  const log = context.USKLOG;
+  expect(log.forcedAddLog("疲れてきた……")).toBe("疲れてきた……（累了）");
   expect(mira.getTextLowStamina()).toBe("疲れてきた……（累了）");
-  expect(context.USKLOG.forcedAddLog(mira.getTextLowStamina())).toBe("疲れてきた……（累了）");
-  expect(mira.getTextLowestStamina()).toBe("動不了……！\n到極限了……！");
+  expect(log.forcedAddLog(mira.getTextLowStamina())).toBe("疲れてきた……（累了）");
+  expect(mira.getTextLowestStamina()).toBe("動けない……！\n（到極限了）");
+  expect(log.forcedAddLog("動けない……！　（到極限了）")).toBe("動けない……！　（到極限了）");
   expect(mira.applyDedicateEffect(3)).toEqual({ atk: 3, message: "獲得攻撃力的祝福！" });
   expect(mira.applyDedicateEffect(0)).toBe(false);
 });

@@ -206,6 +206,20 @@ def test_battle_log_reads_and_writes_literals_with_escaped_control_codes():
     assert written.text == r"%1 消耗 \C[2]%2 MP\C[0]"
 
 
+@pytest.mark.parametrize("lines", [
+    ["const html = `", 'text = "攻撃"', "`;"],
+    ["/* old", 'text = "攻撃"', "*/"],
+    ["const old = 'a\\", 'text = "攻撃"', "';"],
+    ['if (mode == `a) text = "攻撃"', "`) run();"],
+])
+def test_script_text_that_may_not_be_a_string_literal_is_not_offered(lines):
+    commands = [
+        {"code": 655 if i else 355, "parameters": [line]} for i, line in enumerate(lines)
+    ]
+    commands.append({"code": 355, "parameters": ['text = "防御"']})
+    assert [slot.text for slot in common_event_text(commands, "ev1")] == ["防御"]
+
+
 def test_dresser_tables_keep_single_character_colors_and_ignore_other_keys(game, tmp_path):
     registry = game / "js/plugins.js"
     payload = load_registry(registry)
@@ -290,8 +304,34 @@ def test_status_messages_handed_to_events_are_kept_apart_from_log_text(game, tmp
         json.loads(line.strip().removeprefix("var text = ").removesuffix(";"))
         for line in script.splitlines() if line.strip().startswith("var text = ")
     ]
-    routed = {route: {row[1]: row[2] for row in rows} for route, rows in changes.items()}
-    assert routed == {"display": logged, "message": messages}
+    routed = {(route, *row) for route, rows in changes.items() for row in rows}
+    assert routed == {
+        *(("display", "UskMiraStatusEX", *row) for row in logged.items()),
+        *(("message", "UskMiraStatusEX", *row) for row in messages.items()),
+    }
+
+
+def test_text_the_game_cannot_tell_apart_takes_one_translation(game, tmp_path):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    scripts = {
+        "UskUniqueLog": 'USKLOG.forcedAddLog("勝利");\nUSKLOG.forcedAddLog("勝利");',
+        "UskMiraStatusEX": 'const TEXT_TAKEOFF = "状態";',
+        "SceneCustomMenuEx": 'const TEXT_STATE = "状態";',
+    }
+    for name, script in scripts.items():
+        payload[1].append({"name": name, "status": True, "parameters": {}})
+        (game / f"js/plugins/{name}.js").write_text(script, encoding="utf-8")
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    adapter = RpgMakerAdapter()
+    units = [u for u in adapter.extract(game) if set(u.context.tags) & scripts.keys()]
+    # The log and the menu windows look their text up separately.
+    first, second, log, menu = units
+    first.target, second.target, log.target, menu.target = "勝利了", "贏了", "狀態紀錄", "狀態"
+    with pytest.raises(RpgMakerWriteError, match="cannot tell them apart"):
+        adapter.inject(units, game, tmp_path / "invalid")
+    second.target = first.target
+    adapter.inject(units, game, tmp_path / "out")
 
 
 def test_display_translations_keep_the_source_placeholders(game, tmp_path):
