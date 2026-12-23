@@ -84,6 +84,7 @@ test("MZ display translations keep log values, control codes and drawing argumen
       ["SceneCustomMenuEx", "Gold", "金幣"],
       ["SceneCustomMenuEx", " times", "次"],
       ["SceneCustomMenuEx", "ml", "毫升"],
+      ["SceneCustomMenuEx", "%1 left", "剩下 %1"],
     ],
     profile: [["UskMiraStatusEX", "冒険者", "冒險者"]],
     UskUniqueLog: [[0, "\\P[1] wins", "\\P[1]勝利"], [1, "戦闘開始", "消費 5"]],
@@ -105,8 +106,13 @@ test("MZ display translations keep log values, control codes and drawing argumen
   expect(log.forcedAddLog("戦闘開始", "log")).toEqual(["消費 5", "log"]);
   expect(new Window().drawText("\\C[2]Gold\\C[0]: 5 times, 1,200ml", 0))
     .toEqual(["\\C[2]金幣\\C[0]: 5次, 1,200毫升", 0]);
-  const unrelated = "Golden html \\js[Gold] \\tx[c_Gold] 5 timestamps";
+  const unrelated = "Golden Goldé html \\js[Gold] \\js[1 + Gold] \\tx[c_Gold] 5 timestamps";
   expect(new Window().drawText(unrelated, 0)).toEqual([unrelated, 0]);
+  expect(new Window().drawText("\\C[2]5 left", 0)).toEqual(["\\C[2]剩下 5", 0]);
+  expect(new Window().drawText("\\C[2]5\\C[0] left", 0)).toEqual(["剩下 \\C[2]5\\C[0]", 0]);
+  expect(new Window().drawText("\\P[1] left\n5 left", 0)).toEqual(["剩下 \\P[1]\n剩下 5", 0]);
+  const story = "x".repeat(200000);
+  expect(new Window().drawText(`${story}\n5 left`, 0)).toEqual([`${story}\n剩下 5`, 0]);
   const long = "長".repeat(100);
   expect(new Window().drawText(`『${long}』耐性が向上`, 0)).toEqual([`『${long}』抗性提升`, 0]);
   expect(log.forcedAddLog(`${long}は倒れた`, "log")).toEqual([`倒下的是${long}`, "log"]);

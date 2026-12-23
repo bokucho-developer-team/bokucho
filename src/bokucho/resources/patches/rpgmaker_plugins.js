@@ -32,13 +32,28 @@
         });
     }
 
+    // These alphabets separate words, so a word is not matched inside a longer one.
+    var LETTER = "[\\p{sc=Latn}\\p{sc=Cyrl}\\p{sc=Grek}\\p{M}_]";
+    var STARTS_WITH_LETTER = new RegExp("^" + LETTER, "u"), ENDS_WITH_LETTER = new RegExp(LETTER + "$", "u");
+    // A control code's argument is a name or a script, never shown text.
+    var CODE_ARGUMENT = "\\\\[A-Za-z]+\\[[^\\]\\r\\n]*";
+    var STYLE_CODE = "\\\\(?:[Cc]|[Tt][Xx]|[Ff][Ss])\\[[^\\]\\r\\n]*\\]", STYLES = new RegExp(STYLE_CODE);
+
+    function textPattern(s, first, last) {
+        var part = s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        if (first && s) part += "(?<!" + CODE_ARGUMENT + part + ")";
+        if (first && STARTS_WITH_LETTER.test(s)) part = "(?<!" + LETTER + ")" + part;
+        return last && ENDS_WITH_LETTER.test(s) ? part + "(?!" + LETTER + ")" : part;
+    }
+
     function displayRules(entries, wholeRow) {
         return entries.map(function (entry) {
-            var texts = entry[1].split(/%\d+/);
-            var parts = texts.map(function (s) {
-                return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            var texts = entry[1].split(/%\d+/), end = texts.length - 1;
+            var parts = texts.map(function (s, i) {
+                return textPattern(s, !wholeRow && i === 0, !wholeRow && i === end);
             });
-            var end = parts.length - 1, tail = parts[end];
+            // Style codes before a value that opens the text are kept apart from it.
+            parts[0] = "(" + (texts[0] ? "" : "(?:" + STYLE_CODE + ")*") + ")" + parts[0];
             var pattern = parts.reduce(function (head, next, i) {
                 // A placeholder holds the text up to the first occurrence of what follows it.
                 if (i < end || next && !wholeRow) {
@@ -49,15 +64,13 @@
                     + (next || "(?=(?:\\\\[A-Za-z]+(?:\\[[^\\]\\r\\n]*\\])?)*(?:[\\r\\n]|$))");
             });
             // A trailing placeholder's lookahead already ends the row before its reset codes.
-            if (wholeRow) pattern = "^" + pattern + (tail ? "$" : "");
-            // A Latin word stands alone: it is no part of a longer word or of a control code's name.
-            if (!wholeRow && /^[A-Za-z]/.test(entry[1])) {
-                pattern = "(?<![A-Za-z_]|\\\\[A-Za-z]+\\[)" + pattern;
-            }
-            if (!wholeRow && /[A-Za-z]$/.test(entry[1])) pattern += "(?![A-Za-z_])";
+            if (wholeRow) pattern = "^" + pattern + (texts[end] ? "$" : "");
+            // A value that opens the text starts with its line, or right after the previous match.
+            var opens = !wholeRow && !texts[0];
             return {
                 texts: texts,
-                pattern: new RegExp(pattern, "g"),
+                pattern: new RegExp(opens ? "(?<![^\\r\\n])" + pattern : pattern, "gu"),
+                next: opens && new RegExp(pattern, "yu"),
                 numbers: (entry[1].match(/%\d+/g) || []).map(function (t) { return t.slice(1); }),
                 target: entry[2],
             };
@@ -74,6 +87,16 @@
         };
     }
 
+    function search(rule, value, at) {
+        if (rule.next) {
+            rule.next.lastIndex = at;
+            var match = rule.next.exec(value);
+            if (match) return match;
+        }
+        rule.pattern.lastIndex = at;
+        return rule.pattern.exec(value);
+    }
+
     // Rules match the original text only; among overlapping matches the earliest, then the longest, wins.
     function translateText(rules, value) {
         var out = "", at = 0;
@@ -81,17 +104,23 @@
             var best = null;
             rules.forEach(function (rule) {
                 if (rule.texts.some(function (s) { return value.indexOf(s, at) < 0; })) return;
-                rule.pattern.lastIndex = at;
-                var match = rule.pattern.exec(value);
+                var match = search(rule, value, at);
                 if (match && match[0] && (!best || match.index < best.match.index
                         || match.index === best.match.index && match[0].length > best.match[0].length)) {
                     best = { rule: rule, match: match };
                 }
             });
             if (!best) return out + value.slice(at);
-            out += value.slice(at, best.match.index) + best.rule.target.replace(/%(\d+)/g, function (token, n) {
+            var style = best.match[1], values = best.match.slice(2);
+            // A style that changes again inside the value is the value's own.
+            if (style && STYLES.test(values[0])) {
+                values[0] = style + values[0];
+                style = "";
+            }
+            out += value.slice(at, best.match.index) + style;
+            out += best.rule.target.replace(/%(\d+)/g, function (token, n) {
                 var i = best.rule.numbers.indexOf(n);
-                return i < 0 ? token : best.match[i + 1];
+                return i < 0 ? token : values[i];
             });
             at = best.match.index + best.match[0].length;
         }

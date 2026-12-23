@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -32,15 +33,16 @@ _ID = re.compile(r"[\w.-]+", re.ASCII)
 _SPEAKER = re.compile(r"(\s*:name\[)([^,\]\\]+)([,\]].*)", re.I)
 _CODE = re.compile(r"\\[a-zA-Z]+(?:\[[^\]]*\])?")
 _CJK = re.compile(r"[\u3041-\u3096\u30a1-\u30fa\u3400-\u9fff]")
-_BEFORE_WORDS = re.compile(r"(?:\\*[A-Za-z]+\[[^\]]*\]?|[^A-Za-z])*")
+_BEFORE_WORDS = re.compile(r"(?:\\*[A-Za-z]+\[[^\]]*\]?|[\W\d_])*")
 _RETURN_LABEL = re.compile(r'(?:\breturn\s+|\+\s*)"((?:[^"\\\n]|\\.)*)"')
+_COMPARED = re.compile(r"\s*(?:[=!]==?|[<>]|\?)")
 
 
 _STRING = re.compile(r'"(?:[^"\\\r\n]|\\.)*"')
 _DISPLAY_LINE = re.compile(
     r'(?:USKLOG\.addLog\(""\)|ES\.sv\(\d+,\s*(?:str \+ )?""(?: \+ decoStr \+ matStr)?\)'
     r'|let type = ES\.v\(\d+\) \? "" : ""'
-    r'|(?P<condition>if\s*\((?:[^;{}"]|"")+\)\s*)?(?:(?:let|const)\s+)?'
+    r'|(?P<condition>if\s*\((?:[^;{}"/]|"")+\)\s*)?(?:(?:let|const)\s+)?'
     r'(?:str2?|text|decoStr|matStr|heatStr)'
     r'\s*\+?=\s*(?:str\s*\+\s*)?""(?:\s*\+\s*(?:id|str)\s*\+\s*"")?);?'
 )
@@ -54,7 +56,11 @@ _LOG_CALL = re.compile(
     rf"\s*\+\s*[A-Za-z_]\w*\s*\+\s*({_STRING.pattern})\s*\);?\s*"
 )
 # What can carry a template, comment or string over to the next line of a script.
-_OPEN_LINE = re.compile(r"`|/\*|\\\s*$")
+_CARRIES_OVER = re.compile(r"`|/\*|\\[ \t]*$", re.M)
+_CLOSED = re.compile(
+    r'''"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|/\*.*?\*/|//[^\n]*'''
+    r'''|`(?:[^`\\$]|\\.|\$(?!\{)|\$\{[^`'"{}/\\]*\})*`''', re.S
+)
 _FORCED_LOG = re.compile(r'^\s*USKLOG\.forcedAddLog\(("(?:[^"\\]|\\.)+")\);?\s*$', re.M)
 _STATUS_BLOCK = re.compile(
     r"^([ \t]*)const (TEXT_(?:PROFILE|PROVOKE|ONANI|SEX|TENTACLE|ORGASM(?:_AGAIN|_MORE|_LOG)?"
@@ -64,7 +70,7 @@ _STATUS_BLOCK = re.compile(
 _STATUS_VALUE = re.compile(
     r'^[ \t]*(?:(?:"\w+"|\w+)\s*:\s*)?("(?:[^"\\\r\n]|\\.)+")[ \t]*,?[ \t]*(?://.*)?$', re.M
 )
-_CLASS_LIST = re.compile(rf"\[\s*({_STRING.pattern})\s*,\s*({_STRING.pattern})")
+_STATUS_LIST = re.compile(r"\[[ \t]*(?://.*)?\n(.*?)^[ \t]*\]", re.M | re.S)
 _TRAIT_LINE = re.compile(
     r"(?:else\s+)?(?:if\s*\([^;{}]*\)\s*)?"
     r"(exParamList|eroParamList|elementList|specialList|resistList)\.(?:push|unshift)\((.+)\);"
@@ -153,11 +159,18 @@ def _script_text(params: list, address: str) -> Iterator[Slot]:
     yield _LogSlot(f"{address}:addLog", "dialogue", text, container=params, key=0, call=match)
 
 
+def _is_open(script: str) -> bool:
+    """Whether a script may stop inside a template, comment or string."""
+    # A slash before a closed one may start a regular expression, where quotes are plain characters.
+    left = _CLOSED.sub("\0", script)
+    return bool(_CARRIES_OVER.search(script) and re.search(r"[`'\"\\]|/\*|/[^\n]*\0", left))
+
+
 def common_event_text(commands: list[dict], address: str) -> Iterator[Slot]:
     """Display text in MZ common event metadata and battle messages."""
     header = True
     notice = None
-    plain = False
+    script = ""
     for i, command in enumerate(commands):
         code = command.get("code")
         header = header and code == (108 if i == 0 else 408)
@@ -174,8 +187,9 @@ def common_event_text(commands: list[dict], address: str) -> Iterator[Slot]:
                     )
         elif code in (355, 655):
             # The game runs a 355 and the 655s after it as one script.
-            plain = (plain or code == 355) and not _OPEN_LINE.search(params[0])
-            if plain:
+            before = "" if code == 355 else script
+            script = f"{before}{params[0]}\n"
+            if not _is_open(before) and not _is_open(script):
                 yield from _script_text(params, f"{address}:c{i}")
     if notice and notice.text.strip():
         yield notice
@@ -272,19 +286,28 @@ def _decode(literal: str) -> str | None:
         return None
 
 
+def _unused_values(body: str) -> set[int]:
+    """Where a list by class holds its first two entries: no class and the player's."""
+    return {
+        value.start()
+        for entries in _STATUS_LIST.finditer(body)
+        for value in islice(_STATUS_VALUE.finditer(body, *entries.span(1)), 2)
+    }
+
+
 def _status_text(source: str, name: str) -> Iterator[Slot]:
     age = re.search(rf'^[ \t]*const old = ({_STRING.pattern}) \+ TEXT_PROFILE\.old;', source, re.M)
     if age and (text := _decode(age[1])):
         yield Slot(f"{name}:TEXT_PROFILE:age", "term", text, key="age", tags=(name, "profile"))
     for _, block, body in _STATUS_BLOCK.findall(source):
         route = "profile" if block == "TEXT_PROFILE" else "display"
-        # Lists by class start with no class and the player's, which TEXT_RELEASE never shows.
-        unused = set(sum(_CLASS_LIST.findall(body), ())) if block == "TEXT_RELEASE" else set()
-        for i, literal in enumerate(dict.fromkeys(_STATUS_VALUE.findall(body))):
+        unused = _unused_values(body) if block == "TEXT_RELEASE" else set()
+        shown: dict[str, bool] = {}
+        for value in _STATUS_VALUE.finditer(body):
+            shown[value[1]] = shown.get(value[1], False) or value.start() not in unused
+        for i, literal in enumerate(shown):
             text = _decode(literal)
-            if text is None or literal in unused:
-                continue
-            if _has_words(text):
+            if text is not None and shown[literal] and _has_words(text):
                 key = f"{block}:{i}"
                 yield Slot(f"{name}:{key}", "term", text, key=key, tags=(name, route))
 
@@ -366,7 +389,7 @@ def _terms(data: Path, name: str) -> Iterator[Slot]:
         if not block:
             continue
         prefix = f"{table_name}:" if len(_TEXT_TABLES[name]) > 1 else ""
-        table = {prefix + key: json.loads(value) for key, value in _LITERAL.findall(block[1])}
+        table = {prefix + key: _decode(value) for key, value in _LITERAL.findall(block[1])}
         for key, text in table.items():
             if text:
                 yield Slot(f"{name}:{key}", "term", text, container=table, key=key, tags=(name,))
@@ -434,7 +457,7 @@ def _parameters(name: str, params: dict) -> Iterator[Slot]:
                     for match in reversed(list(_RETURN_LABEL.finditer(text))):
                         start = _label_start(match[1])
                         label = match[1][start:]
-                        if label and "\\" not in label:
+                        if label and "\\" not in label and not _COMPARED.match(text, match.end()):
                             yield _ReturnLabel(
                                 f"{name}:{key}:{i}:return:{match.start()}", "term", label,
                                 container=params, key=key, path=(i, "Text"), tags=(name,),
@@ -504,11 +527,16 @@ def plugin_script(data: Path, targets: dict[str, tuple[str, str]]) -> str:
         source, target = targets[slot.address]
         if source != slot.text:
             raise RpgMakerWriteError(f"Stale plugin text: {slot.address}")
-        for place in _matched_in(slot):
-            address, other = matched.setdefault((place, source), (slot.address, target))
+        places = _matched_in(slot)
+        known = [(place, source) for place in places]
+        if "message" in places and source != target:
+            # The log gets a translated message, its first line break as a full-width space.
+            known += [("log", target), ("log", target.replace("\n", "\u3000", 1))]
+        for text in known:
+            address, other = matched.setdefault(text, (slot.address, target))
             if other != target:
                 raise RpgMakerWriteError(
-                    f"{address} and {slot.address} have the same source text, and the game "
+                    f"{address} and {slot.address} are the same text to the game, which "
                     "cannot tell them apart: give both the same translation"
                 )
         if source == target:
