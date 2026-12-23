@@ -277,6 +277,66 @@ def test_status_arrays_and_equipment_traits_extract_only_display_values(game):
     }
 
 
+def test_plugin_text_is_offered_in_english_without_codes_and_numbers(game, tmp_path):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    scripts = {
+        "UskMiraStatusEX": (
+            'const TEXT_LOW_STAMINA = "Fatigue is starting to build...";\n'
+            'const TEXT_RELEASE = {\n    "hold": "\\\\P[1] broke free!",\n    "mouth": [\n'
+            '        "None",\n        "Player character",\n        "She pulls away!", // goblin\n'
+            '    ],\n};'
+        ),
+        "SceneCustomMenuEx": (
+            'exParamList.push("\\\\C[16]▶\\\\C[0] Guard lasts " + turn + "turn(s)");\n'
+            'exParamList.push("\\\\C[16]▶\\\\C[0] " + rate + "%");\n'
+            'const TEXT_AMOUNT = "Owned";\nconst TEXT_UNIT_FLOOR = "F";\nconst TEXT_RATE = "100%";'
+        ),
+    }
+    for name, script in scripts.items():
+        payload[1].append({"name": name, "status": True, "parameters": {}})
+        (game / f"js/plugins/{name}.js").write_text(script, encoding="utf-8")
+    [labels] = [p for p in payload[1] if p["name"] == "TextScriptBase"]
+    labels["parameters"]["TextList"] = json.dumps([json.dumps({
+        "Id": "place",
+        "Text": r'(() => { return home ? "" : "\\I[" + id + "]"; return "\\I[337]My Room"; })()',
+    })])
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    script = [
+        'if (id == 0) str = "\\u200B";', 'if (id == 1) str = "\\\\c[18]red ";',
+        r'str = "\\tx[c_pink]" + str + "\\c[0]";', 'if (id == "tutorial") str = "It feels light.";',
+        'ES.sv(2042, str + "box");',
+    ]
+    (game / "data/CommonEvents.json").write_text(json.dumps([None, {"id": 1, "list": [
+        {"code": 655 if i else 355, "parameters": [line]} for i, line in enumerate(script)
+    ]}]), encoding="utf-8")
+    (game / "data/Items.json").write_text(json.dumps([None, {
+        "id": 1, "name": "", "description": "",
+        "note": "<cond:Defeat the dragon.>\n<honorEffect:3>",
+    }]), encoding="utf-8")
+    targets = {
+        "Fatigue is starting to build...": "累了……", r"\P[1] broke free!": r"\P[1]掙脫了！",
+        "She pulls away!": "她掙開了！",
+        r"\C[16]▶\C[0] Guard lasts %1turn(s)": r"\C[16]▶\C[0] 防禦持續%1回合",
+        "Owned": "持有", "My Room": "我的房間", r"\c[18]red ": r"\c[18]紅色",
+        "Defeat the dragon.": "打倒龍。", "It feels light.": "感覺很輕。", "box": "箱子",
+    }
+    adapter = RpgMakerAdapter()
+    offered = scripts.keys() | {"TextScriptBase"}
+    units = [
+        u for u in adapter.extract(game)
+        if set(u.context.tags) & offered or u.id.startswith(("CommonEvents:", "Items:"))
+    ]
+    assert sorted(u.source for u in units) == sorted(targets)
+    for unit in units:
+        unit.target = targets[unit.source]
+    adapter.inject(units, game, tmp_path / "out")
+    script = (tmp_path / "out/js/plugins.js").read_text(encoding="utf-8")
+    changes, _ = json.JSONDecoder().raw_decode(script.split("var text = ", 1)[1])
+    [place] = json.loads(changes["parameters"][0][3])
+    assert r'return "\\I[337]我的房間";' in json.loads(place)["Text"]
+
+
 def test_status_messages_handed_to_events_are_kept_apart_from_log_text(game, tmp_path):
     registry = game / "js/plugins.js"
     payload = load_registry(registry)

@@ -50,6 +50,11 @@
             });
             // A trailing placeholder's lookahead already ends the row before its reset codes.
             if (wholeRow) pattern = "^" + pattern + (tail ? "$" : "");
+            // A Latin word stands alone: it is no part of a longer word or of a control code's name.
+            if (!wholeRow && /^[A-Za-z]/.test(entry[1])) {
+                pattern = "(?<![A-Za-z_]|\\\\[A-Za-z]+\\[)" + pattern;
+            }
+            if (!wholeRow && /[A-Za-z]$/.test(entry[1])) pattern += "(?![A-Za-z_])";
             return {
                 texts: texts,
                 pattern: new RegExp(pattern, "g"),

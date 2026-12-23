@@ -81,6 +81,9 @@ test("MZ display translations keep log values, control codes and drawing argumen
       ["SceneCustomMenuEx", "状態異常", "異常狀態"],
       ["SceneCustomMenuEx", "特殊：名称", "特殊名稱"],
       ["SceneCustomMenuEx", "名称：%1。", "名稱：%1。"],
+      ["SceneCustomMenuEx", "Gold", "金幣"],
+      ["SceneCustomMenuEx", " times", "次"],
+      ["SceneCustomMenuEx", "ml", "毫升"],
     ],
     profile: [["UskMiraStatusEX", "冒険者", "冒險者"]],
     UskUniqueLog: [[0, "\\P[1] wins", "\\P[1]勝利"], [1, "戦闘開始", "消費 5"]],
@@ -100,6 +103,10 @@ test("MZ display translations keep log values, control codes and drawing argumen
     .toEqual(["特殊名稱：通常、名稱：毒。", 0]);
   expect(new Window().drawText("状態異常と状態", 0)).toEqual(["異常狀態と狀態", 0]);
   expect(log.forcedAddLog("戦闘開始", "log")).toEqual(["消費 5", "log"]);
+  expect(new Window().drawText("\\C[2]Gold\\C[0]: 5 times, 1,200ml", 0))
+    .toEqual(["\\C[2]金幣\\C[0]: 5次, 1,200毫升", 0]);
+  const unrelated = "Golden html \\js[Gold] \\tx[c_Gold] 5 timestamps";
+  expect(new Window().drawText(unrelated, 0)).toEqual([unrelated, 0]);
   const long = "長".repeat(100);
   expect(new Window().drawText(`『${long}』耐性が向上`, 0)).toEqual([`『${long}』抗性提升`, 0]);
   expect(log.forcedAddLog(`${long}は倒れた`, "log")).toEqual([`倒下的是${long}`, "log"]);

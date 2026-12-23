@@ -31,14 +31,17 @@ _LITERAL = re.compile(r'^\s*(\w+)\s*:\s*("(?:[^"\\]|\\.)*")\s*,?\s*(?://.*)?$', 
 _ID = re.compile(r"[\w.-]+", re.ASCII)
 _SPEAKER = re.compile(r"(\s*:name\[)([^,\]\\]+)([,\]].*)", re.I)
 _CODE = re.compile(r"\\[a-zA-Z]+(?:\[[^\]]*\])?")
+_CJK = re.compile(r"[\u3041-\u3096\u30a1-\u30fa\u3400-\u9fff]")
+_BEFORE_WORDS = re.compile(r"(?:\\*[A-Za-z]+\[[^\]]*\]?|[^A-Za-z])*")
 _RETURN_LABEL = re.compile(r'(?:\breturn\s+|\+\s*)"((?:[^"\\\n]|\\.)*)"')
 
 
 _STRING = re.compile(r'"(?:[^"\\\r\n]|\\.)*"')
 _DISPLAY_LINE = re.compile(
-    r'(?:USKLOG\.addLog\(""\)|ES\.sv\(\d+,\s*""(?: \+ decoStr \+ matStr)?\)'
+    r'(?:USKLOG\.addLog\(""\)|ES\.sv\(\d+,\s*(?:str \+ )?""(?: \+ decoStr \+ matStr)?\)'
     r'|let type = ES\.v\(\d+\) \? "" : ""'
-    r'|(?:if\s*\([^;{}"]+\)\s*)?(?:(?:let|const)\s+)?(?:str2?|text|decoStr|matStr)'
+    r'|(?P<condition>if\s*\((?:[^;{}"]|"")+\)\s*)?(?:(?:let|const)\s+)?'
+    r'(?:str2?|text|decoStr|matStr|heatStr)'
     r'\s*\+?=\s*(?:str\s*\+\s*)?""(?:\s*\+\s*(?:id|str)\s*\+\s*"")?);?'
 )
 _DISPLAY_NOTES = {
@@ -61,6 +64,7 @@ _STATUS_BLOCK = re.compile(
 _STATUS_VALUE = re.compile(
     r'^[ \t]*(?:(?:"\w+"|\w+)\s*:\s*)?("(?:[^"\\\r\n]|\\.)+")[ \t]*,?[ \t]*(?://.*)?$', re.M
 )
+_CLASS_LIST = re.compile(rf"\[\s*({_STRING.pattern})\s*,\s*({_STRING.pattern})")
 _TRAIT_LINE = re.compile(
     r"(?:else\s+)?(?:if\s*\([^;{}]*\)\s*)?"
     r"(exParamList|eroParamList|elementList|specialList|resistList)\.(?:push|unshift)\((.+)\);"
@@ -71,12 +75,17 @@ _TRAIT_VALUE = re.compile(
 )
 
 
+def _has_words(text: str) -> bool:
+    """Whether anything is left to translate besides control codes, numbers and symbols."""
+    return any(c.isalpha() for c in _CODE.sub("", text))
+
+
 def display_notes(stem: str, record: dict) -> Iterator[Slot]:
     fields = _DISPLAY_NOTES.get(stem)
     note = record.get("note")
     if fields and isinstance(note, str):
         for tag, text in dict(_NOTE_TAG.findall(note)).items():
-            if tag in fields and re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
+            if tag in fields and _has_words(text):
                 yield _NoteSlot(
                     f"{record.get('id')}:note:{tag}", "term", text,
                     container=record, key="note", tag=tag,
@@ -98,17 +107,19 @@ class _LiteralSlot(Slot):
 def _event_literals(params: list, address: str) -> Iterator[Slot]:
     line = params[0]
     shape = _STRING.sub('""', line).split("//", 1)[0].strip()
-    if not _DISPLAY_LINE.fullmatch(shape):
+    display = _DISPLAY_LINE.fullmatch(shape)
+    if not display:
         return
+    first = (display["condition"] or "").count('""')
     count = shape.count('""')
     for i, literal in enumerate(_STRING.finditer(line)):
-        if i >= count:
-            break
+        if not first <= i < count:
+            continue
         try:
             text = json.loads(literal[0])
         except ValueError:
             continue
-        if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
+        if _has_words(text):
             yield _LiteralSlot(
                 f"{address}:literal:{i}", "dialogue", text, container=params, key=0, position=i
             )
@@ -267,11 +278,13 @@ def _status_text(source: str, name: str) -> Iterator[Slot]:
         yield Slot(f"{name}:TEXT_PROFILE:age", "term", text, key="age", tags=(name, "profile"))
     for _, block, body in _STATUS_BLOCK.findall(source):
         route = "profile" if block == "TEXT_PROFILE" else "display"
+        # Lists by class start with no class and the player's, which TEXT_RELEASE never shows.
+        unused = set(sum(_CLASS_LIST.findall(body), ())) if block == "TEXT_RELEASE" else set()
         for i, literal in enumerate(dict.fromkeys(_STATUS_VALUE.findall(body))):
             text = _decode(literal)
-            if text is None or block == "TEXT_RELEASE" and text in {"無し", "主人公クラス"}:
+            if text is None or literal in unused:
                 continue
-            if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
+            if _has_words(text):
                 key = f"{block}:{i}"
                 yield Slot(f"{name}:{key}", "term", text, key=key, tags=(name, route))
 
@@ -307,7 +320,7 @@ def _equipment_traits(source: str) -> Iterator[tuple[str, str]]:
             text += "%1" + tail
         if group != "resistList" and not text.startswith(r"\C[16]▶"):
             continue
-        if not re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
+        if not _has_words(text):
             continue
         if group == "elementBonus":
             bonus = text
@@ -336,7 +349,7 @@ def _terms(data: Path, name: str) -> Iterator[Slot]:
             labels.update((f"{block}:{k}", v) for k, v in _LITERAL.findall(body))
         for key, literal in labels.items():
             text = _decode(literal) or ""
-            if len(text) > 1 and re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
+            if len(text) > 1 and _has_words(text):
                 route = "message" if key in _EVENT_MESSAGES else "display"
                 yield Slot(f"{name}:{key}", "term", text, key=key, tags=(name, route))
         if name not in _TEXT_TABLES:
@@ -395,6 +408,12 @@ class _ReturnLabel(_ParameterSlot):
         super().write(text[:self.start] + target + text[self.end:])
 
 
+def _label_start(body: str) -> int:
+    """Where the words of a script label begin, past its icon and color codes."""
+    words = _CJK.search(body)
+    return words.start() if words else _BEFORE_WORDS.match(body).end()
+
+
 def _parameters(name: str, params: dict) -> Iterator[Slot]:
     for key, value in params.items():
         if name == "CustomizeConfigItem" and key not in {
@@ -413,12 +432,13 @@ def _parameters(name: str, params: dict) -> Iterator[Slot]:
                     continue
                 if name == "TextScriptBase" and text.startswith("(() => {"):
                     for match in reversed(list(_RETURN_LABEL.finditer(text))):
-                        label = re.search(r"[\u3041-\u3096\u30a1-\u30fa\u3400-\u9fff].*", match[1])
-                        if label and "\\" not in label[0]:
+                        start = _label_start(match[1])
+                        label = match[1][start:]
+                        if label and "\\" not in label:
                             yield _ReturnLabel(
-                                f"{name}:{key}:{i}:return:{match.start()}", "term", label[0],
+                                f"{name}:{key}:{i}:return:{match.start()}", "term", label,
                                 container=params, key=key, path=(i, "Text"), tags=(name,),
-                                script=text, start=match.start(1) + label.start(), end=match.end(1),
+                                script=text, start=match.start(1) + start, end=match.end(1),
                             )
                     continue
                 if re.search(r"[{};=()$]", text) or not _CODE.sub("", text).strip():
