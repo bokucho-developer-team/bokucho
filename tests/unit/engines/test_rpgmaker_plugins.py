@@ -214,6 +214,9 @@ def test_battle_log_reads_and_writes_literals_with_escaped_control_codes():
     ['const html = `${mode("`")} "', 'text = "攻撃"', "`;"],
     ["const quoted = /`/, html = `", 'text = "攻撃"', "`;"],
     ['if (/[) text = "攻撃"//]/.test(mode)) run();'],
+    ['if (mode) /[) text = "攻撃"//]/.test(mode);'],
+    ["""if (mark === '"' && /[")text = "攻撃"//]/.test(mode)) run();"""],
+    ["const html = `${{ mode: '}' }.mode", 'text = "攻撃"', "}`;"],
 ])
 def test_script_text_that_may_not_be_a_string_literal_is_not_offered(lines):
     commands = [
@@ -225,7 +228,8 @@ def test_script_text_that_may_not_be_a_string_literal_is_not_offered(lines):
 
 @pytest.mark.parametrize("lines", [
     ["/* setup */"], ["/*", " setup", "*/"], ["const html = `<b>${mode}</b>`; // don't"],
-    ["const old = 'a\\", "b';"],
+    ["const old = 'a\\", "b';"], ['const html = `<b>${"x"}</b>`;'],
+    ["const html = `${open ? `<b>${{ id: '`' }.id}</b>` : ''}`;"], ["const mark = /[/`]/;"],
 ])
 def test_script_text_after_a_closed_comment_template_or_string_is_offered(lines):
     commands = [
@@ -233,6 +237,17 @@ def test_script_text_after_a_closed_comment_template_or_string_is_offered(lines)
         for i, line in enumerate([*lines, 'text = "攻撃";'])
     ]
     assert [slot.text for slot in common_event_text(commands, "ev1")] == ["攻撃"]
+
+
+@pytest.mark.parametrize("condition", [
+    "hp / maxHp < 0.5", "(hp + mp) / 2 < rates[0] / 100", "mark === '\"'", """/["']/.test(name)""",
+])
+def test_script_text_behind_a_condition_is_offered_and_written(condition):
+    params = [f'if ({condition}) text = "攻撃"; // "memo"']
+    [slot] = common_event_text([{"code": 355, "parameters": params}], "ev1")
+    assert slot.text == "攻撃"
+    slot.write("Attack")
+    assert params == [f'if ({condition}) text = "Attack"; // "memo"']
 
 
 def test_dresser_tables_keep_single_character_colors_and_ignore_other_keys(game, tmp_path):
@@ -298,10 +313,12 @@ def test_plugin_text_is_offered_in_english_without_codes_and_numbers(game, tmp_p
     scripts = {
         "UskMiraStatusEX": (
             'const TEXT_LOW_STAMINA = "Fatigue is starting to build...";\n'
-            'const TEXT_RELEASE = {\n    "hold": "\\\\P[1] broke free!",\n    "mouth": [\n'
+            'const TEXT_RELEASE = {\n    "hold": "\\\\P[1] broke free!",\n'
+            '    "mouth": [ // by class\n'
             '        "None", // no class\n        "Player character",\n'
             '        "She pulls away!", // goblin\n    ],\n    "anal": [\n        "",\n'
-            '        "Free at last!",\n    ],\n    "milking": "Free at last!",\n};'
+            '        "Free at last!",\n        "She slips out!",\n    ],\n'
+            '    "milking": "Free at last!",\n};'
         ),
         "SceneCustomMenuEx": (
             'exParamList.push("\\\\C[16]▶\\\\C[0] Guard lasts " + turn + "turn(s)");\n'
@@ -318,7 +335,10 @@ def test_plugin_text_is_offered_in_english_without_codes_and_numbers(game, tmp_p
         "Text": r'(() => { return home ? "" : "\\I[" + id + "]"; return "\\I[337]My Room"; })()',
     }), json.dumps({
         "Id": "town",
-        "Text": '(() => { if (open) return "Église"; return "home" === place ? id : "Город"; })()',
+        "Text": (
+            '(() => { if (open) return "Église" // open?\n'
+            '; return "home" /* key */ === place ? id : "Город"; })()'
+        ),
     }), json.dumps({"Id": "gate", "Text": '(() => { return "Город"; })()'})])
     registry.write_text(dump_registry(payload), encoding="utf-8")
     script = [
@@ -336,6 +356,7 @@ def test_plugin_text_is_offered_in_english_without_codes_and_numbers(game, tmp_p
     targets = {
         "Fatigue is starting to build...": "累了……", r"\P[1] broke free!": r"\P[1]掙脫了！",
         "She pulls away!": "她掙開了！", "Free at last!": "終於自由了！",
+        "She slips out!": "她溜走了！",
         "Église": "教堂", "Город": "城鎮",
         r"\C[16]▶\C[0] Guard lasts %1turn(s)": r"\C[16]▶\C[0] 防禦持續%1回合",
         "Owned": "持有", "My Room": "我的房間", r"\c[18]red ": r"\c[18]紅色",
@@ -414,12 +435,18 @@ def test_text_the_game_cannot_tell_apart_takes_one_translation(game, tmp_path):
     adapter.inject(units, game, tmp_path / "out")
 
 
-def test_a_status_message_may_not_become_another_log_text(game, tmp_path):
+@pytest.mark.parametrize("logged, source, clashing, distinct", [
+    ("もう　限界", "疲れた", "もう\n限界", "累了"),
+    ("Blessed Attack", "%1 blessed", "Blessed %1", "%1 got blessed"),
+])
+def test_a_status_message_may_not_become_another_log_text(
+    game, tmp_path, logged, source, clashing, distinct
+):
     registry = game / "js/plugins.js"
     payload = load_registry(registry)
     scripts = {
-        "UskUniqueLog": 'USKLOG.forcedAddLog("もう　限界");',
-        "UskMiraStatusEX": 'const TEXT_LOW_STAMINA = "疲れた";',
+        "UskUniqueLog": f'USKLOG.forcedAddLog("{logged}");',
+        "UskMiraStatusEX": f'const TEXT_DEDICATE_MESSAGE = "{source}";',
     }
     for name, script in scripts.items():
         payload[1].append({"name": name, "status": True, "parameters": {}})
@@ -427,10 +454,10 @@ def test_a_status_message_may_not_become_another_log_text(game, tmp_path):
     registry.write_text(dump_registry(payload), encoding="utf-8")
     adapter = RpgMakerAdapter()
     log, message = [u for u in adapter.extract(game) if set(u.context.tags) & scripts.keys()]
-    log.target, message.target = "到極限了", "もう\n限界"
+    log.target, message.target = "到極限了", clashing
     with pytest.raises(RpgMakerWriteError, match="cannot tell them apart"):
         adapter.inject([log, message], game, tmp_path / "invalid")
-    message.target = "累了"
+    message.target = distinct
     adapter.inject([log, message], game, tmp_path / "out")
 
 

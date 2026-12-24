@@ -35,20 +35,27 @@
     // These alphabets separate words, so a word is not matched inside a longer one.
     var LETTER = "[\\p{sc=Latn}\\p{sc=Cyrl}\\p{sc=Grek}\\p{M}_]";
     var STARTS_WITH_LETTER = new RegExp("^" + LETTER, "u"), ENDS_WITH_LETTER = new RegExp(LETTER + "$", "u");
-    // A control code's argument is a name or a script, never shown text.
-    var CODE_ARGUMENT = "\\\\[A-Za-z]+\\[[^\\]\\r\\n]*";
-    var STYLE_CODE = "\\\\(?:[Cc]|[Tt][Xx]|[Ff][Ss])\\[[^\\]\\r\\n]*\\]", STYLES = new RegExp(STYLE_CODE);
+    var STYLE_CODE = "\\\\(?:[Cc]|[Tt][Xx]|[Ff][Ss])\\[[^\\]\\r\\n]*\\]", STYLES = new RegExp(STYLE_CODE, "g");
+    var COLOR = /\\(?:C|TX)\[/i, FONT_SIZE = /\\FS\[/i;
+
+    // A control code's argument is a name or a script, never shown text: marked, it matches no label.
+    function markArguments(value) {
+        return value.replace(/(\\[A-Za-z]+\[)([^\]\r\n]+)/g, function (code, name, argument) {
+            return name + argument.replace(/%\d+|[^]/gu, function (s) {
+                return /^%\d/.test(s) ? s : "\uffff" + s;
+            });
+        });
+    }
 
     function textPattern(s, first, last) {
         var part = s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        if (first && s) part += "(?<!" + CODE_ARGUMENT + part + ")";
         if (first && STARTS_WITH_LETTER.test(s)) part = "(?<!" + LETTER + ")" + part;
         return last && ENDS_WITH_LETTER.test(s) ? part + "(?!" + LETTER + ")" : part;
     }
 
     function displayRules(entries, wholeRow) {
         return entries.map(function (entry) {
-            var texts = entry[1].split(/%\d+/), end = texts.length - 1;
+            var texts = markArguments(entry[1]).split(/%\d+/), end = texts.length - 1;
             var parts = texts.map(function (s, i) {
                 return textPattern(s, !wholeRow && i === 0, !wholeRow && i === end);
             });
@@ -87,36 +94,43 @@
         };
     }
 
-    function search(rule, value, at) {
+    // `found` is the rule's match from an earlier search; it stands until the text passes it.
+    function search(rule, value, at, found) {
         if (rule.next) {
             rule.next.lastIndex = at;
             var match = rule.next.exec(value);
             if (match) return match;
         }
+        if (found === null || found && found.index >= at) return found;
         rule.pattern.lastIndex = at;
         return rule.pattern.exec(value);
     }
 
     // Rules match the original text only; among overlapping matches the earliest, then the longest, wins.
     function translateText(rules, value) {
-        var out = "", at = 0;
+        var out = "", at = 0, found = [];
+        value = markArguments(value);
+        rules = rules.filter(function (rule) {
+            return rule.texts.every(function (s) { return value.indexOf(s) >= 0; });
+        });
         for (;;) {
             var best = null;
-            rules.forEach(function (rule) {
-                if (rule.texts.some(function (s) { return value.indexOf(s, at) < 0; })) return;
-                var match = search(rule, value, at);
+            rules.forEach(function (rule, i) {
+                var match = found[i] = search(rule, value, at, found[i]);
                 if (match && match[0] && (!best || match.index < best.match.index
                         || match.index === best.match.index && match[0].length > best.match[0].length)) {
                     best = { rule: rule, match: match };
                 }
             });
-            if (!best) return out + value.slice(at);
-            var style = best.match[1], values = best.match.slice(2);
-            // A style that changes again inside the value is the value's own.
-            if (style && STYLES.test(values[0])) {
-                values[0] = style + values[0];
-                style = "";
-            }
+            if (!best) return (out + value.slice(at)).replace(/\uffff/g, "");
+            var values = best.match.slice(2), own = "";
+            // A color or font size that changes again inside the value is the value's own.
+            var style = best.match[1].replace(STYLES, function (code) {
+                if (!(COLOR.test(code) ? COLOR : FONT_SIZE).test(values[0])) return code;
+                own += code;
+                return "";
+            });
+            if (own) values[0] = own + values[0];
             out += value.slice(at, best.match.index) + style;
             out += best.rule.target.replace(/%(\d+)/g, function (token, n) {
                 var i = best.rule.numbers.indexOf(n);

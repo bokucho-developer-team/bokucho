@@ -35,14 +35,14 @@ _CODE = re.compile(r"\\[a-zA-Z]+(?:\[[^\]]*\])?")
 _CJK = re.compile(r"[\u3041-\u3096\u30a1-\u30fa\u3400-\u9fff]")
 _BEFORE_WORDS = re.compile(r"(?:\\*[A-Za-z]+\[[^\]]*\]?|[\W\d_])*")
 _RETURN_LABEL = re.compile(r'(?:\breturn\s+|\+\s*)"((?:[^"\\\n]|\\.)*)"')
-_COMPARED = re.compile(r"\s*(?:[=!]==?|[<>]|\?)")
+_COMPARED = re.compile(r"(?>\s+|/\*.*?\*/|//[^\n]*)*+(?:[=!]==?|[<>]|\?)", re.S)
 
 
 _STRING = re.compile(r'"(?:[^"\\\r\n]|\\.)*"')
 _DISPLAY_LINE = re.compile(
     r'(?:USKLOG\.addLog\(""\)|ES\.sv\(\d+,\s*(?:str \+ )?""(?: \+ decoStr \+ matStr)?\)'
     r'|let type = ES\.v\(\d+\) \? "" : ""'
-    r'|(?P<condition>if\s*\((?:[^;{}"/]|"")+\)\s*)?(?:(?:let|const)\s+)?'
+    r'|(?P<condition>if\s*\((?:[^;{}"]|"")+\)\s*)?(?:(?:let|const)\s+)?'
     r'(?:str2?|text|decoStr|matStr|heatStr)'
     r'\s*\+?=\s*(?:str\s*\+\s*)?""(?:\s*\+\s*(?:id|str)\s*\+\s*"")?);?'
 )
@@ -55,12 +55,24 @@ _LOG_CALL = re.compile(
     rf"\s*USKLOG\.addLog\(\s*[A-Za-z_]\w*\s*\+\s*({_STRING.pattern})"
     rf"\s*\+\s*[A-Za-z_]\w*\s*\+\s*({_STRING.pattern})\s*\);?\s*"
 )
-# What can carry a template, comment or string over to the next line of a script.
-_CARRIES_OVER = re.compile(r"`|/\*|\\[ \t]*$", re.M)
-_CLOSED = re.compile(
-    r'''"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|/\*.*?\*/|//[^\n]*'''
-    r'''|`(?:[^`\\$]|\\.|\$(?!\{)|\$\{[^`'"{}/\\]*\})*`''', re.S
+_TOKEN = re.compile(
+    r'''"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|//.*|/\*|[\w$]+|\s+|.'''
 )
+_REGEX = re.compile(r"/(?:[^/\\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/")
+# What a template, comment or string is made of when it goes on past its line.
+_TEXT_TOKENS = {
+    "`": re.compile(r"`|\$\{|\\.?|\$|[^`\\$]+"),
+    "/*": re.compile(r"\*/|\*|[^*]+"),
+    '"': re.compile(r'"|\\.?|[^"\\]+'),
+    "'": re.compile(r"'|\\.?|[^'\\]+"),
+}
+_CLOSED_BY = {
+    "`": "`", "/*": "*/", '"': '"', "'": "'", "{": "}", "${": "}", "(": ")", "if (": ")",
+}
+_KEYWORDS = {
+    "case", "delete", "do", "else", "in", "instanceof", "new", "of", "return", "throw",
+    "typeof", "void",
+}
 _FORCED_LOG = re.compile(r'^\s*USKLOG\.forcedAddLog\(("(?:[^"\\]|\\.)+")\);?\s*$', re.M)
 _STATUS_BLOCK = re.compile(
     r"^([ \t]*)const (TEXT_(?:PROFILE|PROVOKE|ONANI|SEX|TENTACLE|ORGASM(?:_AGAIN|_MORE|_LOG)?"
@@ -70,7 +82,8 @@ _STATUS_BLOCK = re.compile(
 _STATUS_VALUE = re.compile(
     r'^[ \t]*(?:(?:"\w+"|\w+)\s*:\s*)?("(?:[^"\\\r\n]|\\.)+")[ \t]*,?[ \t]*(?://.*)?$', re.M
 )
-_STATUS_LIST = re.compile(r"\[[ \t]*(?://.*)?\n(.*?)^[ \t]*\]", re.M | re.S)
+_STATUS_LIST = re.compile(r"\[[ \t]*(?://[^\n]*)?\n(.*?)^[ \t]*\]", re.M | re.S)
+_STATUS_ENTRY = re.compile(r"^[ \t]*[^\s/].*$", re.M)
 _TRAIT_LINE = re.compile(
     r"(?:else\s+)?(?:if\s*\([^;{}]*\)\s*)?"
     r"(exParamList|eroParamList|elementList|specialList|resistList)\.(?:push|unshift)\((.+)\);"
@@ -98,34 +111,78 @@ def display_notes(stem: str, record: dict) -> Iterator[Slot]:
                 )
 
 
+class _ScriptReader:
+    """Reads a script line by line and tells its text from its code."""
+
+    def __init__(self) -> None:
+        self._open: list[str] = []
+        self._last = ""
+
+    def in_text(self) -> bool:
+        """Whether the script is still inside a template, comment or string."""
+        return any(mark in _TEXT_TOKENS for mark in self._open)
+
+    def _token(self, line: str, at: int, inside: str) -> re.Match[str]:
+        token = _TEXT_TOKENS.get(inside, _TOKEN).match(line, at)
+        # A slash divides only after a value; anywhere else it opens a regular expression.
+        value = self._last not in _KEYWORDS and re.search(r"[\w$)\]\"'`]$", self._last)
+        if token[0] == "/" and inside not in _TEXT_TOKENS and not value:
+            return _REGEX.match(line, at) or token
+        return token
+
+    def read(self, line: str) -> tuple[str, list[re.Match[str]]]:
+        """The next line's code, with its strings emptied, and its double-quoted strings."""
+        code, strings, at = "", [], 0
+        while at < len(line):
+            inside = self._open[-1] if self._open else ""
+            token = self._token(line, at, inside)
+            at, text = token.end(), token[0]
+            if text == _CLOSED_BY.get(inside):
+                self._open.pop()
+                if inside != "/*":
+                    code += text
+                    self._last = "" if inside == "if (" else text
+            elif inside in _TEXT_TOKENS:
+                if text == "${":
+                    self._open.append(text)
+            elif text.isspace():
+                code += text
+            elif text == "/*":
+                self._open.append(text)
+            elif not text.startswith("//"):
+                if text in _CLOSED_BY:
+                    control = text == "(" and self._last in {"if", "for", "while", "with"}
+                    self._open.append("if (" if control else text)
+                elif text[0] == '"':
+                    strings.append(token)
+                quoted = len(text) > 1 and text[0] in "\"'/"
+                code += text[0] + text[-1] if quoted else text
+                self._last = text
+        return code, strings
+
+
 @dataclass(kw_only=True)
 class _LiteralSlot(Slot):
     position: int
 
     def write(self, target: str) -> None:
         line = self.container[self.key]
-        literal = list(_STRING.finditer(line))[self.position]
+        literal = _ScriptReader().read(line)[1][self.position]
         if json.loads(literal[0]) != self.text:
             raise RpgMakerWriteError(f"Stale message: {self.address}")
         super().write(line[:literal.start()] + json.dumps(target) + line[literal.end():])
 
 
-def _event_literals(params: list, address: str) -> Iterator[Slot]:
-    line = params[0]
-    shape = _STRING.sub('""', line).split("//", 1)[0].strip()
-    display = _DISPLAY_LINE.fullmatch(shape)
+def _event_literals(
+    params: list, address: str, code: str, strings: list[re.Match[str]]
+) -> Iterator[Slot]:
+    display = _DISPLAY_LINE.fullmatch(code.strip())
     if not display:
         return
     first = (display["condition"] or "").count('""')
-    count = shape.count('""')
-    for i, literal in enumerate(_STRING.finditer(line)):
-        if not first <= i < count:
-            continue
-        try:
-            text = json.loads(literal[0])
-        except ValueError:
-            continue
-        if _has_words(text):
+    for i, literal in enumerate(strings[first:], first):
+        text = _decode(literal[0])
+        if text and _has_words(text):
             yield _LiteralSlot(
                 f"{address}:literal:{i}", "dialogue", text, container=params, key=0, position=i
             )
@@ -147,10 +204,12 @@ class _LogSlot(Slot):
         )
 
 
-def _script_text(params: list, address: str) -> Iterator[Slot]:
+def _script_text(
+    params: list, address: str, code: str, strings: list[re.Match[str]]
+) -> Iterator[Slot]:
     match = _LOG_CALL.fullmatch(params[0])
     if not match:
-        yield from _event_literals(params, address)
+        yield from _event_literals(params, address, code, strings)
         return
     try:
         text = f"%1{json.loads(match[1])}%2{json.loads(match[2])}"
@@ -159,18 +218,11 @@ def _script_text(params: list, address: str) -> Iterator[Slot]:
     yield _LogSlot(f"{address}:addLog", "dialogue", text, container=params, key=0, call=match)
 
 
-def _is_open(script: str) -> bool:
-    """Whether a script may stop inside a template, comment or string."""
-    # A slash before a closed one may start a regular expression, where quotes are plain characters.
-    left = _CLOSED.sub("\0", script)
-    return bool(_CARRIES_OVER.search(script) and re.search(r"[`'\"\\]|/\*|/[^\n]*\0", left))
-
-
 def common_event_text(commands: list[dict], address: str) -> Iterator[Slot]:
     """Display text in MZ common event metadata and battle messages."""
     header = True
     notice = None
-    script = ""
+    script = _ScriptReader()
     for i, command in enumerate(commands):
         code = command.get("code")
         header = header and code == (108 if i == 0 else 408)
@@ -187,10 +239,12 @@ def common_event_text(commands: list[dict], address: str) -> Iterator[Slot]:
                     )
         elif code in (355, 655):
             # The game runs a 355 and the 655s after it as one script.
-            before = "" if code == 355 else script
-            script = f"{before}{params[0]}\n"
-            if not _is_open(before) and not _is_open(script):
-                yield from _script_text(params, f"{address}:c{i}")
+            if code == 355:
+                script = _ScriptReader()
+            in_text = script.in_text()
+            line = script.read(params[0])
+            if not in_text and not script.in_text():
+                yield from _script_text(params, f"{address}:c{i}", *line)
     if notice and notice.text.strip():
         yield notice
 
@@ -289,9 +343,9 @@ def _decode(literal: str) -> str | None:
 def _unused_values(body: str) -> set[int]:
     """Where a list by class holds its first two entries: no class and the player's."""
     return {
-        value.start()
+        entry.start()
         for entries in _STATUS_LIST.finditer(body)
-        for value in islice(_STATUS_VALUE.finditer(body, *entries.span(1)), 2)
+        for entry in islice(_STATUS_ENTRY.finditer(body, *entries.span(1)), 2)
     }
 
 
@@ -514,11 +568,30 @@ def _matched_in(slot: Slot) -> tuple[str, ...]:
     return {"display": _DISPLAY_PLUGINS[name], "profile": ("window",)}.get(route, (route,))
 
 
+def _check_messages(messages: dict[str, str], logs: dict[str, tuple[str, str]]) -> None:
+    """Refuse a translated status message that can read like another log text."""
+    # The log shows a message's first line break as a full-width space.
+    logged = {
+        source.replace("\n", "\u3000", 1): (address, target.replace("\n", "\u3000", 1))
+        for source, (address, target) in logs.items()
+    }
+    for message, target in messages.items():
+        words = re.split(r"%\d+", target.replace("\n", "\u3000", 1))
+        shown = re.compile(".+".join(map(re.escape, words)))
+        for source, (address, translation) in logged.items():
+            if source != translation and shown.fullmatch(source):
+                raise RpgMakerWriteError(
+                    f"The translation of {message} can be the same text as {address} to the "
+                    "game, which cannot tell them apart: word it differently"
+                )
+
+
 def plugin_script(data: Path, targets: dict[str, tuple[str, str]]) -> str:
     """Build a source-checked overlay for plugin-owned text."""
     changes: dict[str, list] = {}
     parameters: dict[tuple[str, str], tuple[dict, str]] = {}
     matched: dict[tuple[str, str], tuple[str, str]] = {}
+    messages: dict[str, str] = {}
     pending = set(targets)
     for slot in plugin_text(data):
         if slot.address not in pending:
@@ -527,13 +600,10 @@ def plugin_script(data: Path, targets: dict[str, tuple[str, str]]) -> str:
         source, target = targets[slot.address]
         if source != slot.text:
             raise RpgMakerWriteError(f"Stale plugin text: {slot.address}")
-        places = _matched_in(slot)
-        known = [(place, source) for place in places]
-        if "message" in places and source != target:
-            # The log gets a translated message, its first line break as a full-width space.
-            known += [("log", target), ("log", target.replace("\n", "\u3000", 1))]
-        for text in known:
-            address, other = matched.setdefault(text, (slot.address, target))
+        for place in _matched_in(slot):
+            if place == "message" and source != target:
+                messages[slot.address] = target
+            address, other = matched.setdefault((place, source), (slot.address, target))
             if other != target:
                 raise RpgMakerWriteError(
                     f"{address} and {slot.address} are the same text to the game, which "
@@ -563,6 +633,7 @@ def plugin_script(data: Path, targets: dict[str, tuple[str, str]]) -> str:
             changes.setdefault(name, []).append([slot.tags[1], slot.key, line, translated])
     if pending:
         raise RpgMakerWriteError(f"Missing plugin text: {min(pending)}")
+    _check_messages(messages, {text: at for (place, text), at in matched.items() if place == "log"})
     for (name, key), (params, original) in parameters.items():
         changes.setdefault("parameters", []).append([name, key, original, params[key]])
     if not changes:
