@@ -1,11 +1,12 @@
 """Publish translations through an engine's own loader: RPG Maker MV/MZ's plugins, Ren'Py's tl,
-and BepInEx with XUnity.AutoTranslator for Unity."""
+BepInEx with XUnity.AutoTranslator for Unity, and Unreal Engine's ``_P`` archives."""
 
 from __future__ import annotations
 
 import json
 import re
 import shutil
+from collections import Counter
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -268,3 +269,47 @@ def write_unity_mount(project: Project, destination: Path, fonts: Path) -> None:
     if layout.il2cpp:
         metadata["backend"] = "il2cpp"
     (destination / "mount.json").write_text(json.dumps(metadata), encoding="utf-8")
+
+
+def write_unreal_mount(project: Project, destination: Path, work: Path) -> None:
+    """An archive of translated ``.locres`` files the engine mounts above the game's own."""
+    from bokucho.engines.unreal import UnrealAdapter
+    from bokucho.engines.unreal_pak import packed_pak, read_footer
+    from bokucho.patcher.unreal_mount import archive_identity
+
+    adapter = UnrealAdapter(
+        project.config.source_lang, project.config.target_lang, project.config.engine.aes_key or ""
+    )
+    game_path = resolve_game_path(project)
+    game = adapter.game(game_path)
+    if any(game.folder.rglob("*.sig")):
+        raise InvalidProject(
+            "This game's archives are signed, and its program loads no archive without the "
+            "developer's signature; its text can be extracted and translated, not patched."
+        )
+    units = [unit for unit in injectable_units(project) if unit.target and unit.kind != "image"]
+    if not units:
+        raise InvalidProject("Nothing is translated yet, so there is nothing to patch.")
+    adapter.inject(units, game_path, work)
+    files = {
+        path.relative_to(work).as_posix(): path.read_bytes()
+        for path in sorted(work.rglob("*.locres"))
+    }
+    if not files:
+        raise InvalidProject(
+            "The game holds another translation in every language it may start in, so there is "
+            "no place for this one."
+        )
+    like = read_footer(next(path for path in game.paths if path.suffix.lower() == ".pak"))
+    pak = destination.joinpath(*safe_parts(game.patch_name()))
+    pak.parent.mkdir(parents=True)
+    try:
+        pak.write_bytes(packed_pak(files, like))
+    except ValueError as exc:
+        raise InvalidProject(f"No patch can be made for this game: {exc}.") from exc
+    # A player may lack an optional archive, so only the one most of the text is in counts.
+    archive = Counter(unit.engine_ref["archive"] for unit in units).most_common(1)[0][0]
+    checks = {archive: archive_identity(game.root.joinpath(*safe_parts(archive)))}
+    (destination / "mount.json").write_text(
+        json.dumps({"kind": "unreal", "checks": checks}), encoding="utf-8"
+    )

@@ -271,6 +271,15 @@ def _unity_mount_patch(project: Project, work: Path) -> tuple[Patch, bytes | Non
     )
 
 
+def _unreal_mount_patch(project: Project, work: Path) -> Patch:
+    from bokucho.application.mount_patch import write_unreal_mount
+
+    stage = work / "mount"
+    stage.mkdir()
+    write_unreal_mount(project, stage, work / "locres")
+    return Patch(_title(project), (), mount=_zipped(stage))
+
+
 def _overlay_pictures(pictures: Path) -> list[str]:
     """The translated pictures in the project overlay, as paths from the game root."""
     from bokucho.patcher.recipe import IMAGE_SUFFIXES
@@ -627,6 +636,8 @@ def _patch_contents(
         return _cs2_mount_patch(project, work), _game_program(project)
     if engine == "unity":
         return _unity_mount_patch(project, work)
+    if engine == "unreal":
+        return _unreal_mount_patch(project, work), _game_program(project)
     if engine == "kirikiri":
         return _kirikiri_patch(project, work, token), _game_program(project)
     if engine == "pgmmv":

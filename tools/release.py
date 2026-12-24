@@ -31,6 +31,7 @@ SECTION_OF_SCOPE = {
     "rpgmaker": "Engines",
     "rpgmv": "Engines",
     "unity": "Engines",
+    "unreal": "Engines",
     "images": "Images",
     "ocr": "Images",
     "render": "Images",

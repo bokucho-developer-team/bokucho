@@ -49,6 +49,7 @@ HIDDEN_IMPORTS = (
     "bokucho.engines.ruby_literals",
     "bokucho.engines.rgssad",
     "bokucho.engines.unity",
+    "bokucho.engines.unreal",
     "bokucho.translators.claude",
     "bokucho.translators.local",
     "bokucho.transform.opencc",

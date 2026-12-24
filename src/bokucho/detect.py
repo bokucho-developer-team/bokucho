@@ -169,6 +169,20 @@ SIGNATURES: tuple[Signature, ...] = (
         patterns=(("**/UnityPlayer.dll", 0.9), ("**/*_Data/globalgamemanagers", 0.9)),
     ),
     Signature(
+        engine="unreal",
+        label="Unreal Engine 4 / 5",
+        supported=True,
+        hint=(
+            'Supported — set [engine] type = "unreal" and point game_path at the game folder. '
+            "Encrypted archives are opened with the key in the game's program; when none is "
+            'found there, set aes_key. Install support with: pip install "bokucho[unreal]"'
+        ),
+        patterns=(
+            ("*/Content/Paks/*.pak", 0.9),
+            ("*-Win64-Shipping.exe", 0.9),
+        ),
+    ),
+    Signature(
         engine="godot",
         label="Godot",
         supported=False,

@@ -111,6 +111,9 @@ class EngineConfig(BaseModel):
     #: KiriKiri: globs on picture file names (e.g. ``*_chh.*``) that are another language's
     #: and are not unpacked.
     kag_skip_images: list[str] | None = None
+    #: Unreal Engine: the AES-256 key of the game's archives as 64 hexadecimal digits, for a
+    #: game whose program does not show it.
+    aes_key: str | None = None
 
 
 class FontSourceConfig(BaseModel):

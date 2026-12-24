@@ -6,7 +6,7 @@
 
 Bokucho 是開源的遊戲翻譯工作台。它把遊戲裡的文字和圖片整理成可校對的翻譯專案，由 AI 打草稿、由人定稿，再做成玩家執行一次就能套用、也能還原的補丁。
 
-支援 **KiriKiri / KAG**、**LiveMaker / LiveNovel**、**Pixel Game Maker MV**、**Ren'Py**、**RPG Maker MV / MZ / XP / VX / VX Ace**、**Unity（Mono / IL2CPP）**。提供 Windows 桌面版與 Python CLI。
+支援 **KiriKiri / KAG**、**LiveMaker / LiveNovel**、**Pixel Game Maker MV**、**Ren'Py**、**RPG Maker MV / MZ / XP / VX / VX Ace**、**Unity（Mono / IL2CPP）**、**Unreal Engine 4 / 5**。提供 Windows 桌面版與 Python CLI。
 
 > [!IMPORTANT]
 > Bokucho 只發行翻譯資料與套用工具，不包含、不提供也不託管任何遊戲的執行檔、破解補丁或其他未經授權的遊戲資料。原廠遊戲檔案由翻譯者與玩家以各自的合法副本提供。
@@ -34,8 +34,11 @@ Bokucho 是開源的遊戲翻譯工作台。它把遊戲裡的文字和圖片整
 | RPG Maker XP / VX / VX Ace | `.rxdata`、`.rvdata`、`.rvdata2` 資料，以及 `.rgssad`、`.rgss2a`、`.rgss3a` 封包 | 是 |
 | Ren'Py | 由官方 SDK 產生的 `game/tl/` 翻譯檔 | 否 |
 | Unity（Windows，Mono / IL2CPP） | TextAsset、MonoBehaviour、程式碼裡的字串，以及 `text_files` 指定的文字檔 | 是 |
+| Unreal Engine 4 / 5（Windows） | `Content/Paks` 裡的 `.locres` 文字；沒有來源語言的 `.locres` 時，改讀素材裡的可在地化文字與字串表。支援 `.pak` 與 `.utoc` / `.ucas`、AES 加密、Zlib / Gzip / Zstd / Oodle 壓縮 | 否 |
 
 補丁檔名為 `<專案>-<來源語言>2<目標語言>-patcher.exe`，例如 `MyGame-ja2zh-tw-patcher.exe`。玩家把它放進遊戲資料夾執行即可。Unity 補丁套用時要連網，依遊戲的 Unity 版本下載 BepInEx 與 XUnity.AutoTranslator。
+
+Unreal Engine 補丁只在 `Content/Paks` 加一個結尾是 `_P` 的封包（例如 `MyGame-Windows_0_P.pak`），引擎會讓它優先於原本的封包，遊戲檔案不會改動。翻譯會取代遊戲裡的來源語言，所以遊戲語言要設成來源語言。加密的遊戲會自動從遊戲程式找出金鑰；找不到時，在 `project.toml` 的 `[engine]` 設定 `aes_key = "0x..."`（64 個十六進位數字）。封包有開發者簽章（`.sig`）的遊戲只能擷取與翻譯，不能做補丁；LZ4 壓縮的封包還不能讀。
 
 Godot 尚不支援翻譯；KiriKiri 遊戲的加密封包也還不支援（引擎自己打亂的劇本可以翻譯）。
 
@@ -126,6 +129,8 @@ Unity 專案需要 UnityPy：
 ```powershell
 uv sync --locked --extra dev --extra web --extra unity
 ```
+
+加密或用 Oodle 壓縮的 Unreal Engine 遊戲需要 cryptography 與 pyooz，`dev` 已經包含；只安裝套件時用 `--extra unreal`。
 
 ## CLI
 
