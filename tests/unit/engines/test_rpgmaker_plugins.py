@@ -12,6 +12,7 @@ from bokucho.application.projects import CreateProjectRequest, create_project, e
 from bokucho.application.release import build_patch
 from bokucho.engines.rpgmaker import RpgMakerAdapter, RpgMakerWriteError
 from bokucho.engines.rpgmaker_language import dump_registry, load_registry
+from bokucho.engines.rpgmaker_plugins import common_event_text
 from bokucho.model import Status
 from bokucho.patcher.mount import install_mount, restore_mount
 from bokucho.patcher.payload import read_patch
@@ -126,6 +127,356 @@ def _project(game, tmp_path):
     engine = project.config.engine.model_copy(update={"game_path": str(game)})
     project.save_config(project.config.model_copy(update={"engine": engine}))
     return Project.load(project.root)
+
+
+def test_common_event_notices_translate_only_the_leading_metadata(game, tmp_path):
+    events = [None, {"id": 1, "list": [
+        {"code": 108, "parameters": ["<eventType:good>"]},
+        {"code": 408, "parameters": [r"<eventNotice:\C[14]Quiet><eventRandom:3>"]},
+        {"code": 108, "parameters": ["<eventNotice:Example>"]},
+    ]}, {"id": 2, "list": [
+        {"code": 108, "parameters": ["<eventNotice:Danger>"]},
+        {"code": 408, "parameters": ["developer comment"]},
+    ]}]
+    (game / "data/CommonEvents.json").write_text(json.dumps(events), encoding="utf-8")
+    adapter = RpgMakerAdapter()
+    project = _project(game, tmp_path)
+    extract_text(project, adapter)
+    file = next(f for f in project.load_string_files() if f.source_file == "CommonEvents")
+    assert [u.source for u in file.units] == [r"\C[14]Quiet", "Danger"]
+    file.units[0].target = r"\C[14]安靜"
+    file.units[1].target = "危險"
+    adapter.inject(file.units, game, tmp_path / "out")
+    actual = json.loads((tmp_path / "out/data/CommonEvents.json").read_bytes())
+    events[1]["list"][1]["parameters"][0] = r"<eventNotice:\C[14]安靜><eventRandom:3>"
+    events[2]["list"][0]["parameters"][0] = "<eventNotice:危險>"
+    assert actual == events
+    project.save_string_file(file, "CommonEvents.json")
+    stub = tmp_path / "stub.exe"
+    stub.write_bytes(b"MZ")
+    patch = read_patch(build_patch(project, stub=stub).executable.read_bytes())
+    with ZipFile(BytesIO(patch.mount)) as z:
+        script = z.read("js/plugins/Bokucho.js").decode()
+    changes, _ = json.JSONDecoder().raw_decode(script.split("var translations = ", 1)[1])
+    assert changes["CommonEvents.json"][0][0]["target"] == events[1]["list"][1]["parameters"][0]
+    file.units[0].target = "bad><eventRandom:1"
+    project.save_string_file(file, "CommonEvents.json")
+    with pytest.raises(InvalidProject, match="eventNotice"):
+        build_patch(project, stub=stub)
+
+
+def test_battle_log_keeps_script_variables_and_plugin_control_codes(game, tmp_path):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    payload[1].append({"name": "UskUniqueLog", "status": True, "parameters": {}})
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    (game / "js/plugins/UskUniqueLog.js").write_text(
+        'USKLOG.forcedAddLog("\\\\P[1] wins");\nUSKLOG.forcedAddLog(text);', encoding="utf-8"
+    )
+    commands = [
+        {"code": 355, "parameters": ["const costMp = ES.v(412);"]},
+        {"code": 655, "parameters": ['USKLOG.addLog(name + " used " + costMp + " MP");']},
+    ]
+    (game / "data/CommonEvents.json").write_text(json.dumps([None, {"id": 1, "list": commands}]))
+    adapter = RpgMakerAdapter()
+    units = [u for u in adapter.extract(game) if "UskUniqueLog" in u.context.tags
+             or u.id.startswith("CommonEvents:")]
+    assert {u.source for u in units} == {"%1 used %2 MP", r"\P[1] wins"}
+    log = next(u for u in units if u.source.startswith("%1"))
+    log.target = '%1 spent %2 "MP"'
+    next(u for u in units if u is not log).target = r"\P[1] won"
+    adapter.inject(units, game, tmp_path / "out")
+    result = json.loads((tmp_path / "out/data/CommonEvents.json").read_bytes())
+    assert result[1]["list"][0] == commands[0]
+    line = result[1]["list"][1]["parameters"][0]
+    assert line == r'USKLOG.addLog(name + " spent " + costMp + " \"MP\"");'
+    script = (tmp_path / "out/js/plugins.js").read_text(encoding="utf-8")
+    assert r'"\\P[1] wins", "\\P[1] won"' in script
+    log.target = "%1 spent MP"
+    with pytest.raises(RpgMakerWriteError, match="%2"):
+        adapter.inject(units, game, tmp_path / "invalid")
+
+
+def test_battle_log_reads_and_writes_literals_with_escaped_control_codes():
+    params = [r'USKLOG.addLog(name + " は \\C[2]" + costMp + " MP\\C[0]");']
+    [log] = common_event_text([{"code": 355, "parameters": params}], "ev1")
+    assert log.text == r"%1 は \C[2]%2 MP\C[0]"
+    log.write(r"%1 消耗 \C[2]%2 MP\C[0]")
+    [written] = common_event_text([{"code": 355, "parameters": params}], "ev1")
+    assert written.text == r"%1 消耗 \C[2]%2 MP\C[0]"
+
+
+@pytest.mark.parametrize("lines", [
+    ["const html = `", 'text = "攻撃"', "`;"],
+    ["/* old", 'text = "攻撃"', "*/"],
+    ["const old = 'a\\", 'text = "攻撃"', "';"],
+    ['if (mode == `a) text = "攻撃"', "`) run();"],
+    ['const html = `${mode("`")} "', 'text = "攻撃"', "`;"],
+    ["const quoted = /`/, html = `", 'text = "攻撃"', "`;"],
+    ['if (/[) text = "攻撃"//]/.test(mode)) run();'],
+    ['if (mode) /[) text = "攻撃"//]/.test(mode);'],
+    ["""if (mark === '"' && /[")text = "攻撃"//]/.test(mode)) run();"""],
+    ["const html = `${{ mode: '}' }.mode", 'text = "攻撃"', "}`;"],
+])
+def test_script_text_that_may_not_be_a_string_literal_is_not_offered(lines):
+    commands = [
+        {"code": 655 if i else 355, "parameters": [line]} for i, line in enumerate(lines)
+    ]
+    commands.append({"code": 355, "parameters": ['text = "防御"']})
+    assert [slot.text for slot in common_event_text(commands, "ev1")] == ["防御"]
+
+
+@pytest.mark.parametrize("lines", [
+    ["/* setup */"], ["/*", " setup", "*/"], ["const html = `<b>${mode}</b>`; // don't"],
+    ["const old = 'a\\", "b';"], ['const html = `<b>${"x"}</b>`;'],
+    ["const html = `${open ? `<b>${{ id: '`' }.id}</b>` : ''}`;"], ["const mark = /[/`]/;"],
+])
+def test_script_text_after_a_closed_comment_template_or_string_is_offered(lines):
+    commands = [
+        {"code": 655 if i else 355, "parameters": [line]}
+        for i, line in enumerate([*lines, 'text = "攻撃";'])
+    ]
+    assert [slot.text for slot in common_event_text(commands, "ev1")] == ["攻撃"]
+
+
+@pytest.mark.parametrize("condition", [
+    "hp / maxHp < 0.5", "(hp + mp) / 2 < rates[0] / 100", "mark === '\"'", """/["']/.test(name)""",
+])
+def test_script_text_behind_a_condition_is_offered_and_written(condition):
+    params = [f'if ({condition}) text = "攻撃"; // "memo"']
+    [slot] = common_event_text([{"code": 355, "parameters": params}], "ev1")
+    assert slot.text == "攻撃"
+    slot.write("Attack")
+    assert params == [f'if ({condition}) text = "Attack"; // "memo"']
+
+
+def test_dresser_tables_keep_single_character_colors_and_ignore_other_keys(game, tmp_path):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    payload[1].append({"name": "UskMiraCoordinate", "status": True, "parameters": {}})
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    (game / "js/plugins/UskMiraCoordinate.js").write_text(
+        'const TEXT_WEAR = {\n    leg: "ソックス",\n    code: "\\x41"\n};\n'
+        'const TEXT_LEGCOLOR = {\n    black: "黒",\n    naked: "なし"\n};\n'
+        'const FILES = {\n    black: "画像"\n};', encoding="utf-8",
+    )
+    adapter = RpgMakerAdapter()
+    units = [u for u in adapter.extract(game) if "UskMiraCoordinate" in u.context.tags]
+    labels = {"ソックス": "Socks", "黒": "Black", "なし": "None"}
+    assert {u.source for u in units} == labels.keys()
+    for unit in units:
+        unit.target = labels[unit.source]
+    adapter.inject(units, game, tmp_path / "out")
+    script = (tmp_path / "out/js/plugins.js").read_text(encoding="utf-8")
+    assert "TEXT_WEAR:leg" in script and "TEXT_LEGCOLOR:black" in script
+    assert all(label in script for label in labels.values())
+
+
+def test_status_arrays_and_equipment_traits_extract_only_display_values(game):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    scripts = {
+        "UskMiraStatusEX": (
+            'const TEXT_PROFILE = {\n    normal: [\n        "冒険者",\n    ],\n};\n'
+            'const TEXT_PROVOKE = {\n    "normal": [\n        "挑発した！",\n'
+            '        "\\\'挑発\\\'した",\n    ],\n};\n'
+            'const INTERNAL = [\n    "内部キー",\n];'
+        ),
+        "SceneCustomMenuEx": (
+            'resistList.push("『" + name + "』耐性が向上");\n'
+            'exParamList.push("\\\\C[16]▶毎ターン " + Math.abs(rate) + "％ 回復");\n'
+            'if (powerCharge >= 1) exParamList.unshift("\\\\C[16]▶防御時、攻撃力上昇");\n'
+            'eroParamList.push("\\\\C[16]▶上限 " + limit + "％");\n'
+            'elementList.push("\\\\C[16]▶『" + name + "』に弱い");\n'
+            'elementList.push("\\\\C[16]▶『" + name + "』に弱い");\n'
+            'exParamList.push("\\\\C[16]▶内部" + getKey());\n'
+            'exParamList.push("\\\\C[16]▶\\\'特殊\\\' " + rate + "％");\n'
+            'const TEXT_QUOTED = "\\\'名前\\\'";\n'
+            '// resistList.push("『" + name + "』未使用");'
+        ),
+    }
+    for name, script in scripts.items():
+        payload[1].append({"name": name, "status": True, "parameters": {}})
+        (game / f"js/plugins/{name}.js").write_text(script, encoding="utf-8")
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    units = [u for u in RpgMakerAdapter().extract(game) if set(u.context.tags) & scripts.keys()]
+    assert len(units) == 7
+    assert {u.source for u in units} == {
+        "冒険者", "挑発した！", "『%1』耐性が向上", r"\C[16]▶毎ターン %1％ 回復",
+        r"\C[16]▶防御時、攻撃力上昇", r"\C[16]▶上限 %1％", r"\C[16]▶『%1』に弱い",
+    }
+
+
+def test_plugin_text_is_offered_in_english_without_codes_and_numbers(game, tmp_path):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    scripts = {
+        "UskMiraStatusEX": (
+            'const TEXT_LOW_STAMINA = "Fatigue is starting to build...";\n'
+            'const TEXT_RELEASE = {\n    "hold": "\\\\P[1] broke free!",\n'
+            '    "mouth": [ // by class\n'
+            '        "None", // no class\n        "Player character",\n'
+            '        "She pulls away!", // goblin\n    ],\n    "anal": [\n        "",\n'
+            '        "Free at last!",\n        "She slips out!",\n    ],\n'
+            '    "milking": "Free at last!",\n};'
+        ),
+        "SceneCustomMenuEx": (
+            'exParamList.push("\\\\C[16]▶\\\\C[0] Guard lasts " + turn + "turn(s)");\n'
+            'exParamList.push("\\\\C[16]▶\\\\C[0] " + rate + "%");\n'
+            'const TEXT_AMOUNT = "Owned";\nconst TEXT_UNIT_FLOOR = "F";\nconst TEXT_RATE = "100%";'
+        ),
+    }
+    for name, script in scripts.items():
+        payload[1].append({"name": name, "status": True, "parameters": {}})
+        (game / f"js/plugins/{name}.js").write_text(script, encoding="utf-8")
+    [labels] = [p for p in payload[1] if p["name"] == "TextScriptBase"]
+    labels["parameters"]["TextList"] = json.dumps([json.dumps({
+        "Id": "place",
+        "Text": r'(() => { return home ? "" : "\\I[" + id + "]"; return "\\I[337]My Room"; })()',
+    }), json.dumps({
+        "Id": "town",
+        "Text": (
+            '(() => { if (open) return "Église" // open?\n'
+            '; return "home" /* key */ === place ? id : "Город"; })()'
+        ),
+    }), json.dumps({"Id": "gate", "Text": '(() => { return "Город"; })()'})])
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    script = [
+        'if (id == 0) str = "\\u200B";', 'if (id == 1) str = "\\\\c[18]red ";',
+        r'str = "\\tx[c_pink]" + str + "\\c[0]";', 'if (id == "tutorial") str = "It feels light.";',
+        'ES.sv(2042, str + "box");',
+    ]
+    (game / "data/CommonEvents.json").write_text(json.dumps([None, {"id": 1, "list": [
+        {"code": 655 if i else 355, "parameters": [line]} for i, line in enumerate(script)
+    ]}]), encoding="utf-8")
+    (game / "data/Items.json").write_text(json.dumps([None, {
+        "id": 1, "name": "", "description": "",
+        "note": "<cond:Defeat the dragon.>\n<honorEffect:3>",
+    }]), encoding="utf-8")
+    targets = {
+        "Fatigue is starting to build...": "累了……", r"\P[1] broke free!": r"\P[1]掙脫了！",
+        "She pulls away!": "她掙開了！", "Free at last!": "終於自由了！",
+        "She slips out!": "她溜走了！",
+        "Église": "教堂", "Город": "城鎮",
+        r"\C[16]▶\C[0] Guard lasts %1turn(s)": r"\C[16]▶\C[0] 防禦持續%1回合",
+        "Owned": "持有", "My Room": "我的房間", r"\c[18]red ": r"\c[18]紅色",
+        "Defeat the dragon.": "打倒龍。", "It feels light.": "感覺很輕。", "box": "箱子",
+    }
+    adapter = RpgMakerAdapter()
+    offered = scripts.keys() | {"TextScriptBase"}
+    units = [
+        u for u in adapter.extract(game)
+        if set(u.context.tags) & offered or u.id.startswith(("CommonEvents:", "Items:"))
+    ]
+    assert sorted(u.source for u in units) == sorted(targets)
+    for unit in units:
+        unit.target = targets[unit.source]
+    adapter.inject(units, game, tmp_path / "out")
+    script = (tmp_path / "out/js/plugins.js").read_text(encoding="utf-8")
+    changes, _ = json.JSONDecoder().raw_decode(script.split("var text = ", 1)[1])
+    place, *_ = json.loads(changes["parameters"][0][3])
+    assert r'return "\\I[337]我的房間";' in json.loads(place)["Text"]
+
+
+def test_status_messages_handed_to_events_are_kept_apart_from_log_text(game, tmp_path):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    payload[1].append({"name": "UskMiraStatusEX", "status": True, "parameters": {}})
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    (game / "js/plugins/UskMiraStatusEX.js").write_text(
+        'const TEXT_LOW_STAMINA = "疲れてきた……";\n'
+        'const TEXT_LOWEST_STAMINA = "動けない……！\\nもう限界……！";\n'
+        'const TEXT_DEDICATE_MESSAGE = "%1の加護を得た！";\n'
+        'const TEXT_TAKEOFF = "服を脱いだ";', encoding="utf-8",
+    )
+    messages = {
+        "疲れてきた……": "累了……", "動けない……！\nもう限界……！": "動不了……！\n到極限了……！",
+        "%1の加護を得た！": "獲得%1的祝福！",
+    }
+    logged = {"服を脱いだ": "脫下了衣服"}
+    targets = messages | logged
+    adapter = RpgMakerAdapter()
+    units = [u for u in adapter.extract(game) if "UskMiraStatusEX" in u.context.tags]
+    for unit in units:
+        unit.target = targets[unit.source]
+    adapter.inject(units, game, tmp_path / "out")
+    script = (tmp_path / "out/js/plugins.js").read_text(encoding="utf-8")
+    [changes] = [
+        json.loads(line.strip().removeprefix("var text = ").removesuffix(";"))
+        for line in script.splitlines() if line.strip().startswith("var text = ")
+    ]
+    routed = {(route, *row) for route, rows in changes.items() for row in rows}
+    assert routed == {
+        *(("display", "UskMiraStatusEX", *row) for row in logged.items()),
+        *(("message", "UskMiraStatusEX", *row) for row in messages.items()),
+    }
+
+
+def test_text_the_game_cannot_tell_apart_takes_one_translation(game, tmp_path):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    scripts = {
+        "UskUniqueLog": 'USKLOG.forcedAddLog("勝利");\nUSKLOG.forcedAddLog("勝利");',
+        "UskMiraStatusEX": 'const TEXT_TAKEOFF = "状態";',
+        "SceneCustomMenuEx": 'const TEXT_STATE = "状態";',
+    }
+    for name, script in scripts.items():
+        payload[1].append({"name": name, "status": True, "parameters": {}})
+        (game / f"js/plugins/{name}.js").write_text(script, encoding="utf-8")
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    adapter = RpgMakerAdapter()
+    units = [u for u in adapter.extract(game) if set(u.context.tags) & scripts.keys()]
+    # The log and the menu windows look their text up separately.
+    first, second, log, menu = units
+    first.target, second.target, log.target, menu.target = "勝利了", "贏了", "狀態紀錄", "狀態"
+    with pytest.raises(RpgMakerWriteError, match="cannot tell them apart"):
+        adapter.inject(units, game, tmp_path / "invalid")
+    second.target = first.target
+    adapter.inject(units, game, tmp_path / "out")
+
+
+@pytest.mark.parametrize("logged, source, clashing, distinct", [
+    ("もう　限界", "疲れた", "もう\n限界", "累了"),
+    ("Blessed Attack", "%1 blessed", "Blessed %1", "%1 got blessed"),
+])
+def test_a_status_message_may_not_become_another_log_text(
+    game, tmp_path, logged, source, clashing, distinct
+):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    scripts = {
+        "UskUniqueLog": f'USKLOG.forcedAddLog("{logged}");',
+        "UskMiraStatusEX": f'const TEXT_DEDICATE_MESSAGE = "{source}";',
+    }
+    for name, script in scripts.items():
+        payload[1].append({"name": name, "status": True, "parameters": {}})
+        (game / f"js/plugins/{name}.js").write_text(script, encoding="utf-8")
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    adapter = RpgMakerAdapter()
+    log, message = [u for u in adapter.extract(game) if set(u.context.tags) & scripts.keys()]
+    log.target, message.target = "到極限了", clashing
+    with pytest.raises(RpgMakerWriteError, match="cannot tell them apart"):
+        adapter.inject([log, message], game, tmp_path / "invalid")
+    message.target = distinct
+    adapter.inject([log, message], game, tmp_path / "out")
+
+
+def test_display_translations_keep_the_source_placeholders(game, tmp_path):
+    registry = game / "js/plugins.js"
+    payload = load_registry(registry)
+    payload[1].append({"name": "SceneCustomMenuEx", "status": True, "parameters": {}})
+    registry.write_text(dump_registry(payload), encoding="utf-8")
+    (game / "js/plugins/SceneCustomMenuEx.js").write_text(
+        'eroParamList.push("\\\\C[16]▶上限 " + limit + "％");', encoding="utf-8"
+    )
+    adapter = RpgMakerAdapter()
+    [unit] = [u for u in adapter.extract(game) if "SceneCustomMenuEx" in u.context.tags]
+    unit.target = r"\C[16]▶Limit ％"
+    with pytest.raises(RpgMakerWriteError, match="placeholders"):
+        adapter.inject([unit], game, tmp_path / "invalid")
+    unit.target = r"\C[16]▶Limit %1％"
+    adapter.inject([unit], game, tmp_path / "out")
+    assert "Limit %1" in (tmp_path / "out/js/plugins.js").read_text(encoding="utf-8")
 
 
 def _csv_files(game, name, *paths):
