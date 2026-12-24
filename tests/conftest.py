@@ -60,6 +60,32 @@ def new_project(tmp_path: Path):
 
 
 @pytest.fixture
+def pgmmv_game():
+    """Write a Pixel Game Maker MV game: ``project`` in project.json, encrypted with ``key``
+    as info.json seals it, or plain without one."""
+    import base64
+    import json
+
+    from bokucho.engines import pgmmv_crypto
+
+    def build(root: Path, project: dict, key: bytes | None = b"GameResourceKey17") -> Path:
+        data = root / "Resources" / "data"
+        data.mkdir(parents=True)
+        plain = json.dumps(project, ensure_ascii=False).encode()
+        info = {"title": "t"}
+        if key is not None:
+            sealed = pgmmv_crypto._weak_cbc(key.ljust(32, b"\0"), decrypt=False)
+            info["key"] = base64.b64encode(sealed).decode()
+            plain = pgmmv_crypto.encrypt(plain, key)
+        (data / "info.json").write_text(json.dumps(info), encoding="utf-8")
+        (data / "project.json").write_bytes(plain)
+        (root / "player.exe").write_bytes(b"MZ")
+        return root
+
+    return build
+
+
+@pytest.fixture
 def no_rehearsal(monkeypatch):
     """Release a pretend game, which the player's compiler cannot open."""
     from bokucho.application import release

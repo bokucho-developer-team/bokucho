@@ -38,25 +38,31 @@ def unpacked_from(cache: Path, digest: str) -> bool:
     return cache.is_dir() and stamp.is_file() and stamp.read_text(encoding="ascii") == digest
 
 
-def _compiled(archive: Path) -> str | None:
-    """The digest the patcher recorded for the ``archive`` it compiled, if it recorded one."""
+def recorded(folder: Path, name: str, field: str) -> str | None:
+    """The digest the patcher recorded in ``folder`` for the file ``name`` under ``field``:
+    what it was, in ``originals``, or what it became, in ``compiled``."""
     try:
-        record = read_record(archive.parent)
+        record = read_record(folder)
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
         record = None
-    compiled = record.get("compiled", {}) if isinstance(record, dict) else None
-    if isinstance(compiled, dict):
-        digest = compiled.get(archive.name)
-        if archive.name not in compiled or isinstance(digest, str):
+    digests = record.get(field, {}) if isinstance(record, dict) else None
+    if isinstance(digests, dict):
+        digest = digests.get(name)
+        if name not in digests or isinstance(digest, str):
             return digest
     # A link there is not read. It, or a record not as the patcher writes it, is not taken
-    # for none: the archive may carry a patch, and must not be unpacked as the game's own.
+    # for none: the file may carry a patch, and must not be read as the game's own.
     raise InvalidProject(
-        f"{RECORD} beside {archive.name} cannot be read. Restore the original game with "
+        f"{RECORD} in the game folder cannot be read. Restore the original game with "
         "its patch first, or move the file away."
     )
+
+
+def _compiled(archive: Path) -> str | None:
+    """The digest the patcher recorded for the ``archive`` it compiled, if it recorded one."""
+    return recorded(archive.parent, archive.name, "compiled")
 
 
 def holds_original(cache: Path, archive: Path, digest: str) -> bool:

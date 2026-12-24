@@ -9,6 +9,7 @@ import { createLanguageSelect } from "../language_select.js";
 const ENGINE_LABELS = {
   kirikiri: "KiriKiri / KAG",
   livemaker: "LiveMaker / LiveNovel",
+  pgmmv: "Pixel Game Maker MV",
   renpy: "Ren'Py",
   "rpgmaker-mv": "RPG Maker MV",
   "rpgmaker-mz": "RPG Maker MZ",

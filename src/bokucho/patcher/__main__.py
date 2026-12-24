@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from bokucho.patcher.core import PatchError, apply, restore, restored_message
+from bokucho.patcher.core import PatchError, apply, restore, restored_message, unfilled_message
 from bokucho.patcher.payload import NotAPatch, read_patch
 
 
@@ -38,6 +38,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(restored_message(restore(Path(arguments[1]), patch, print)))
             else:
                 apply(Path(arguments[1]), patch)
+                if unfilled := unfilled_message(patch, Path(arguments[1])):
+                    print(unfilled, file=sys.stderr)
         except PatchError as error:
             print(error, file=sys.stderr)
             return 1

@@ -41,8 +41,14 @@ from bokucho.engines.base import EngineAdapter, NoPixelFont
 from bokucho.engines.cp932_proxy import ProxyMap, cp932_ok
 from bokucho.exe_icon import exe_icon, with_icon
 from bokucho.model import TextUnit
-from bokucho.patcher.core import RECORD, backup_path, sha256_of
-from bokucho.patcher.payload import FileState, Patch, PatchedFile, patch_executable
+from bokucho.patcher.core import RECORD, backup_path, link_on_the_way, sha256_of
+from bokucho.patcher.payload import (
+    FileState,
+    Patch,
+    PatchedFile,
+    patch_executable,
+    safe_parts,
+)
 from bokucho.project import Project
 
 _NULL_PROGRESS = NullProgressSink()
@@ -267,7 +273,7 @@ def _unity_mount_patch(project: Project, work: Path) -> tuple[Patch, bytes | Non
 
 def _overlay_pictures(pictures: Path) -> list[str]:
     """The translated pictures in the project overlay, as paths from the game root."""
-    from bokucho.patcher.recipe import IMAGE_SUFFIXES, safe_parts
+    from bokucho.patcher.recipe import IMAGE_SUFFIXES
 
     images = []
     if not pictures.is_dir():
@@ -504,6 +510,99 @@ def _kirikiri_patch(project: Project, work: Path, token: CancellationToken) -> P
     return patch
 
 
+def _is_pgmmv_font(root: Path, name: str) -> bool:
+    """Whether ``name`` is a file in the game's font folder, reached through no link."""
+    from bokucho.engines.pgmmv import FONTS
+
+    try:
+        path = root.joinpath(*safe_parts(name))
+    except ValueError:
+        return False
+    return (
+        name.startswith(f"{FONTS}/") and link_on_the_way(root, path) is None and path.is_file()
+    )
+
+
+def _pgmmv_fills(units: Sequence[TextUnit], root: Path) -> list:
+    """For each game font a translated text is drawn in, what draws the characters it lacks."""
+    from bokucho.application.rgss_font import fill_face
+
+    drawn: dict[str, list[str]] = {}
+    for unit in units:
+        if unit.target and unit.engine_ref.get("font"):
+            drawn.setdefault(unit.engine_ref["font"], []).append(unit.target)
+    fills = []
+    for name, texts in sorted(drawn.items()):
+        if not _is_pgmmv_font(root, name):
+            _log.warning("Font fill skipped: the game's font folder holds no %s.", name)
+            continue
+        try:
+            fill = fill_face(root / name, 0, name, texts)
+        except Exception as error:  # noqa: BLE001 - a font fill never stops a release
+            _log.warning("Font fill of %s skipped: %s", name, error)
+            continue
+        if fill is not None:
+            fills.append(fill)
+    return fills
+
+
+def _pgmmv_patch(project: Project, work: Path, token: CancellationToken) -> Patch:
+    """A recipe the player's patcher injects into the player's own ``project.json``, with the
+    game fonts the translation is drawn in filled and the translated pictures encrypted."""
+    from bokucho.engines.pgmmv import IMAGES, PROJECT, game_root, unlinked
+    from bokucho.images import IMAGES_STRINGS_FILE
+
+    root = game_root(resolve_game_path(project))
+    units = injectable_units(project)
+    fills = _pgmmv_fills(units, root)
+    overlay = project.root / "out"
+    pictures = [f"{IMAGES}/{relative}" for relative in _overlay_pictures(overlay)]
+    if stray := [name for name in pictures if not (root / name).is_file()]:
+        raise ReleaseBlocked("The game holds no picture named " + ", ".join(stray[:3]))
+    names = [PROJECT, *(fill.base for fill in fills), *pictures]
+    originals = {name: unlinked(root, root / name) for name in names}
+    # A link pointing nowhere counts too.
+    patched = [name for name, path in originals.items() if os.path.lexists(backup_path(path))]
+    if os.path.lexists(root / RECORD):
+        patched.append(RECORD)
+    if patched:
+        raise ReleaseBlocked(
+            "The game folder holds a patch already (" + ", ".join(patched[:3]) + "). "
+            "Restore the original with the patch first: a release is made against "
+            "the original files."
+        )
+    files = tuple(
+        _unchanged(name, path.stat().st_size, sha256_of(path)) for name, path in originals.items()
+    )
+    metadata = {
+        "engine": "pgmmv",
+        "name": project.config.name,
+        "source_lang": project.config.source_lang,
+        "target_lang": project.config.target_lang,
+        "fills": [
+            {"base": fill.base, "fill": f"fonts/fill-{index}.ttf"}
+            for index, fill in enumerate(fills)
+        ],
+        "images": pictures,
+    }
+    stream = io.BytesIO()
+    with ZipFile(stream, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("recipe.json", json.dumps(metadata, ensure_ascii=False))
+        for index, fill in enumerate(fills):
+            archive.writestr(f"fonts/fill-{index}.ttf", fill.fill)
+        if fills:
+            archive.writestr("font-license.txt", b"\n\n".join(sorted({f.license for f in fills})))
+        for path in sorted(project.strings_dir.glob("*.json")):
+            if path.name != IMAGES_STRINGS_FILE:
+                archive.write(path, f"strings/{path.name}")
+        for name in pictures:
+            archive.write(overlay / name.removeprefix(f"{IMAGES}/"), f"out/{name}")
+    patch = Patch(_title(project), files, recipe=stream.getvalue())
+    _rehearse(patch, root, work, token)
+    token.raise_if_cancelled()
+    return patch
+
+
 def _patch_contents(
     project: Project,
     adapter_factory: AdapterFactory | None,
@@ -530,6 +629,8 @@ def _patch_contents(
         return _unity_mount_patch(project, work)
     if engine == "kirikiri":
         return _kirikiri_patch(project, work, token), _game_program(project)
+    if engine == "pgmmv":
+        return _pgmmv_patch(project, work, token), _game_program(project)
     if is_rpgmaker(engine):
         from bokucho.engines.rpgmaker import RGSS_VARIANTS, sniff
 
@@ -765,7 +866,7 @@ def _uif_dll(project: Project, bundled: Path | None) -> Path:
 
 
 def _recipe_payload(project: Project, loader: Path | None) -> bytes:
-    from bokucho.patcher.recipe import IMAGE_SUFFIXES, safe_parts
+    from bokucho.patcher.recipe import IMAGE_SUFFIXES
 
     sources = []
     stream = io.BytesIO()

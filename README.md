@@ -6,7 +6,7 @@
 
 Bokucho 是開源的遊戲翻譯工作台。它把遊戲裡的文字和圖片整理成可校對的翻譯專案，由 AI 打草稿、由人定稿，再做成玩家執行一次就能套用、也能還原的補丁。
 
-支援 **KiriKiri / KAG**、**LiveMaker / LiveNovel**、**Ren'Py**、**RPG Maker MV / MZ / XP / VX / VX Ace**、**Unity（Mono / IL2CPP）**。提供 Windows 桌面版與 Python CLI。
+支援 **KiriKiri / KAG**、**LiveMaker / LiveNovel**、**Pixel Game Maker MV**、**Ren'Py**、**RPG Maker MV / MZ / XP / VX / VX Ace**、**Unity（Mono / IL2CPP）**。提供 Windows 桌面版與 Python CLI。
 
 > [!IMPORTANT]
 > Bokucho 只發行翻譯資料與套用工具，不包含、不提供也不託管任何遊戲的執行檔、破解補丁或其他未經授權的遊戲資料。原廠遊戲檔案由翻譯者與玩家以各自的合法副本提供。
@@ -29,6 +29,7 @@ Bokucho 是開源的遊戲翻譯工作台。它把遊戲裡的文字和圖片整
 |---|---|---|
 | KiriKiri / KAG（KiriKiri 2 / Z） | 未加密 `.xp3` 封包裡的 `.ks` 與 `.scn` 劇本與人名，以及選定資料夾裡的圖片 | 是 |
 | LiveMaker / LiveNovel | 打包或解包的遊戲、劇本、選項、變數顯示文字 | 是 |
+| Pixel Game Maker MV | `project.json` 的文字素材（加密或未加密），並替翻譯用到的遊戲字型補字 | 是 |
 | RPG Maker MV / MZ | JSON 資料、事件文字、選項、plugin note tags | 是 | 
 | RPG Maker XP / VX / VX Ace | `.rxdata`、`.rvdata`、`.rvdata2` 資料，以及 `.rgssad`、`.rgss2a`、`.rgss3a` 封包 | 是 |
 | Ren'Py | 由官方 SDK 產生的 `game/tl/` 翻譯檔 | 否 |

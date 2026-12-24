@@ -61,6 +61,7 @@ _OTHER_RECORD = (
     f"遊戲資料夾裡有其他補丁留下的還原紀錄「{RECORD}」。請先用那個補丁還原；"
     "如果已經沒有那個補丁，請把這個檔案移到別處，再試一次。"
 )
+_UNFILLED = "這些字型補不上缺的字，遊戲裡可能有字顯示不出來：{names}。翻譯已經照常套用。"
 _OTHER_VERSION = "遊戲裡已經套用了另一個版本的翻譯補丁：請先按「還原」，再按「套用」。"
 _OTHER_FILE = (
     "遊戲資料夾裡已經有「{name}」，而且內容不同（可能是其他補丁的檔案）。"
@@ -134,9 +135,23 @@ def _names(patch: Patch) -> str:
     return "、".join(names)
 
 
+def _compiled(folder: Path, patch: Patch) -> dict[str, Any]:
+    """The digest of each file the record says this patch's recipe compiled here."""
+    if patch.recipe is None:
+        return {}
+    try:
+        record = read_record(folder)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(record, dict) or record.get("recipe") != _digest(patch.recipe):
+        return {}
+    compiled = record.get("compiled")
+    return compiled if isinstance(compiled, dict) else {}
+
+
 def _file_state(folder: Path, item: PatchedFile, patch: Patch) -> State:
     target = folder / item.name
-    if _link_on_the_way(folder, target) is not None:
+    if link_on_the_way(folder, target) is not None:
         return State.LINKED
     if not target.is_file():
         return State.MISSING
@@ -145,16 +160,8 @@ def _file_state(folder: Path, item: PatchedFile, patch: Patch) -> State:
         return State.ORIGINAL
     if item.patched is not None and digest == item.patched.sha256:
         return State.PATCHED
-    if patch.recipe is not None:
-        try:
-            record = read_record(folder)
-            if (
-                record.get("recipe") == _digest(patch.recipe)
-                and record.get("compiled", {}).get(item.name) == digest
-            ):
-                return State.PATCHED
-        except (OSError, ValueError, AttributeError):
-            pass
+    if _compiled(folder, patch).get(item.name) == digest:
+        return State.PATCHED
     return State.UNKNOWN
 
 
@@ -162,7 +169,7 @@ def _backup_is_original(folder: Path, item: PatchedFile) -> bool:
     backup = backup_path(folder / item.name)
     # A link put in place would leave the game file pointing wherever it points.
     return (
-        _link_on_the_way(folder, backup) is None
+        link_on_the_way(folder, backup) is None
         and backup.is_file()
         and sha256_of(backup) == item.original.sha256
     )
@@ -182,16 +189,16 @@ def _applied_recipe(folder: Path) -> str | None:
     added = _recorded(folder)
     if not isinstance(recipe, str) or not added:
         return None
-    if all(_holds(folder, entry["name"], entry["sha256"]) for entry in added):
+    if all(holds(folder, entry["name"], entry["sha256"]) for entry in added):
         return recipe
     return None
 
 
-def _holds(folder: Path, name: str, digest: str) -> bool:
+def holds(folder: Path, name: str, digest: str) -> bool:
     """Whether the file by ``name`` in ``folder``, reached through no link, has ``digest``."""
     return (
         _inside(name)
-        and _link_on_the_way(folder, path := folder / name) is None
+        and link_on_the_way(folder, path := folder / name) is None
         and path.is_file()
         and sha256_of(path) == digest
     )
@@ -203,15 +210,22 @@ def inspect(folder: Path, patch: Patch) -> FolderState:
         from bokucho.patcher.mount import inspect_mount
 
         return inspect_mount(folder, patch)
-    if _link_on_the_way(folder, folder / RECORD) is not None:
+    if link_on_the_way(folder, folder / RECORD) is not None:
         return FolderState(State.LINKED, False, RECORD)
     each = {item.name: _file_state(folder, item, patch) for item in patch.files}
     for item in patch.files:
         if each[item.name] is State.LINKED:
-            link = _link_on_the_way(folder, folder / item.name)
+            link = link_on_the_way(folder, folder / item.name)
             assert link is not None
             return FolderState(State.LINKED, False, link.relative_to(folder).as_posix())
-    states = set(each.values())
+    # A file the recipe compiled to its original reads the same applied or not: the others tell.
+    compiled = _compiled(folder, patch)
+    unchanged = {i.name for i in patch.files if compiled.get(i.name) == i.original.sha256}
+    states = {
+        state
+        for name, state in each.items()
+        if state is not State.ORIGINAL or name not in unchanged
+    } or set(each.values())
     if states == {State.ORIGINAL} and _add_only(patch):
         assert patch.recipe is not None
         try:
@@ -296,11 +310,27 @@ def _left_by_a_restore(folder: Path) -> bool:
         return False
     putting = record.get("restoring") if isinstance(record, dict) else None
     return isinstance(putting, dict) and all(
-        _holds(folder, name, digest) for name, digest in putting.items()
+        holds(folder, name, digest) for name, digest in putting.items()
     )
 
 
-def _mark_as_a_restores(folder: Path, patch: Patch) -> tuple[list[dict[str, str]], dict[str, str]]:
+def _still_replaced(folder: Path, record: dict[str, Any]) -> dict[str, str]:
+    """The original's digest of each file whose replacement by the recorded patch is in place."""
+    compiled, originals = record.get("compiled"), record.get("originals")
+    if not isinstance(compiled, dict) or not isinstance(originals, dict):
+        return {}
+    return {
+        name: original
+        for name, original in originals.items()
+        if isinstance(original, str)
+        and compiled.get(name, original) != original
+        and holds(folder, name, compiled[name])
+    }
+
+
+def _mark_as_a_restores(
+    folder: Path, patch: Patch
+) -> tuple[list[dict[str, str]], dict[str, str], dict[str, str]]:
     """Mark another version's record, or a damaged one, as one a restore is taking away.
 
     Marked before any original goes back: a restore stopped partway, whatever stops it,
@@ -312,17 +342,18 @@ def _mark_as_a_restores(folder: Path, patch: Patch) -> tuple[list[dict[str, str]
 
     Returns what the record lists as added, from this one read: read again, a record that
     cannot be read lists nothing, and what it added would stay with no record of it. With
-    it, what an earlier restore is still to put back besides this patch's own originals.
+    it, what is still to go back besides this patch's own originals, and of that, what the
+    recorded patch replaced and this restore puts back.
     """
     try:
         record = read_record(folder)
     except FileNotFoundError:
-        return [], {}
+        return [], {}, {}
     except ValueError:  # not JSON: what it listed is unknown, and the restore says so
         record = None
     listed = _entries(record)
     if isinstance(record, dict) and _own_record(folder, patch):
-        return listed, {}
+        return listed, {}, {}
     document = record if isinstance(record, dict) else {}
     # What an earlier restore was putting back stays named: marked afresh, a patch putting
     # back none of it could finish the record while that restore's translation stays.
@@ -333,9 +364,11 @@ def _mark_as_a_restores(folder: Path, patch: Patch) -> tuple[list[dict[str, str]
         # Another original is to go back where this patch would put its own: named over,
         # that one would read as back once this one is.
         raise PatchError(_OTHER_RECORD)
-    document = {**document, "added": listed, "restoring": {**earlier, **mine}}
+    replaced = {n: d for n, d in _still_replaced(folder, document).items() if n not in mine}
+    others = {**replaced, **{n: d for n, d in earlier.items() if n not in mine}}
+    document = {**document, "added": listed, "restoring": {**others, **mine}}
     _rewrite(folder / RECORD, json.dumps(document).encode("utf-8"))
-    return listed, {name: digest for name, digest in earlier.items() if name not in mine}
+    return listed, others, replaced
 
 
 def describe(found: FolderState, patch: Patch) -> str:
@@ -408,7 +441,7 @@ def read_record(folder: Path) -> Any:
     what the parser follows, raises ``ValueError``: it is damaged.
     """
     record = folder / RECORD
-    if _link_on_the_way(folder, record) is not None:
+    if link_on_the_way(folder, record) is not None:
         raise OSError(f"{RECORD} is a link, which the patcher does not read")
     text = record.read_text(encoding="utf-8")
     try:
@@ -493,6 +526,7 @@ def _record(
     document = {"added": listed}
     if patch.recipe is not None:
         document["recipe"] = _digest(patch.recipe)
+        document["originals"] = {item.name: item.original.sha256 for item in patch.files}
         document["compiled"] = {
             item.name: item.patched.sha256 for item in patch.files if item.patched is not None
         }
@@ -548,7 +582,7 @@ def _settle(folder: Path, lock: int) -> list[str]:
             continue
         path = folder / name
         try:
-            found = None if _link_on_the_way(folder, path) else os.lstat(path)
+            found = None if link_on_the_way(folder, path) else os.lstat(path)
         except (FileNotFoundError, NotADirectoryError, ValueError):  # ValueError: a NUL in it
             continue
         except OSError as error:
@@ -835,7 +869,7 @@ def _retitle(folder: Path, recipe: bytes, log: Log | None) -> None:
     ini = folder / GAME_INI
     if not isinstance(title, str) or not title:
         return
-    if _link_on_the_way(folder, ini) is not None:  # read or written, it would be elsewhere
+    if link_on_the_way(folder, ini) is not None:  # read or written, it would be elsewhere
         _report(log, f"無法改寫 {GAME_INI} 的視窗標題，標題保留原文；翻譯已經套用。")
         return
     try:
@@ -867,7 +901,7 @@ def _retitle(folder: Path, recipe: bytes, log: Log | None) -> None:
 
 def _restore_title(folder: Path) -> None:
     """Put back the title :func:`_retitle` replaced, keeping the settings the game wrote since."""
-    if _link_on_the_way(folder, folder / GAME_INI) is not None:  # not this game's file
+    if link_on_the_way(folder, folder / GAME_INI) is not None:  # not this game's file
         return
     try:
         original = bytes.fromhex(
@@ -906,14 +940,14 @@ def _refuse_link(folder: Path, path: Path) -> None:
     A link pointing nowhere reads as missing, yet a write through it lands where it points,
     which can be outside the game folder. ``folder`` itself may be a link.
     """
-    if (link := _link_on_the_way(folder, path)) is not None:
+    if (link := link_on_the_way(folder, path)) is not None:
         raise PatchError(
             f"「{link.relative_to(folder).as_posix()}」是一個連結，補丁不會寫進連結"
             "指向的位置。請先把它移到別處，再試一次。"
         )
 
 
-def _link_on_the_way(folder: Path, path: Path) -> Path | None:
+def link_on_the_way(folder: Path, path: Path) -> Path | None:
     """``path``, or a folder between it and ``folder``, that is a link."""
     for candidate in (path, *path.parents):
         if candidate == folder:
@@ -1140,7 +1174,7 @@ def _restore(folder: Path, patch: Patch, log: Log | None) -> list[str]:
         if (folder / item.name).exists():
             _require_not_in_use(folder / item.name)
     try:
-        listed, others = _mark_as_a_restores(folder, patch)
+        listed, others, replaced = _mark_as_a_restores(folder, patch)
         # Marked, the record reads as whole: no later restore finds it damaged.
         if damaged:
             _report(log, _DAMAGED_RECORD_RESTORING)
@@ -1149,13 +1183,16 @@ def _restore(folder: Path, patch: Patch, log: Log | None) -> list[str]:
             if _backup_is_original(folder, item):
                 target = folder / item.name
                 os.replace(backup_path(target), target)
+        for name, digest in replaced.items():
+            if holds(folder, f"{name}.bak", digest):
+                os.replace(folder / f"{name}.bak", folder / name)
     except PermissionError as error:
         raise _refusal(error, folder) from error
     except FileExistsError as error:
         raise PatchError(_IN_THE_WAY.format(name=Path(error.filename).name)) from error
     # An original another restore is still to put back stays its to put back: the record,
     # and what it lists, stay too, or its translation would be read as the game's own.
-    if not all(_holds(folder, name, digest) for name, digest in others.items()):
+    if not all(holds(folder, name, digest) for name, digest in others.items()):
         raise PatchError(_OTHER_RECORD)
     left = []
     held: PermissionError | None = None
@@ -1172,7 +1209,7 @@ def _restore(folder: Path, patch: Patch, log: Log | None) -> list[str]:
             continue
         # Reached through a link, the file is outside the game folder: not the patch's. A
         # link pointing nowhere reads as missing, yet stays in the way of the next apply.
-        if _link_on_the_way(folder, path) is not None:
+        if link_on_the_way(folder, path) is not None:
             left.append(entry["name"])
             continue
         if not path.exists():
@@ -1199,8 +1236,22 @@ def _recipe_engine(patch: Patch) -> str:
         return str(json.loads(archive.read("recipe.json")).get("engine", ""))
 
 
+def unfilled_message(patch: Patch, folder: Path) -> str:
+    """Names the game fonts the recipe was to fill and left as they were; empty without one."""
+    compiled = _compiled(folder, patch)
+    names = [
+        item.name
+        for item in patch.files
+        if item.name.lower().endswith(FONT_SUFFIXES)
+        and compiled.get(item.name) == item.original.sha256
+    ]
+    return _UNFILLED.format(names="、".join(names)) if names else ""
+
+
 def applied_message(patch: Patch, folder: Path | None = None) -> str:
     message = "套用完成，可以開始遊戲了。"
+    if folder is not None and (unfilled := unfilled_message(patch, folder)):
+        message += f"\n{unfilled}"
     if patch.mount is not None:
         return message + "\n需要還原時，請再次開啟此補丁並按「還原」。"
     names = [item.name for item in patch.added]

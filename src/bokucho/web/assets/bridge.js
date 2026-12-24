@@ -407,7 +407,7 @@ const devShim = {
       },
     ]),
   list_engines: () => resolved([
-    "kirikiri", "livemaker", "renpy", "rpgmaker-mv", "rpgmaker-mz", "rpgmaker-vx-ace",
+    "kirikiri", "livemaker", "pgmmv", "renpy", "rpgmaker-mv", "rpgmaker-mz", "rpgmaker-vx-ace",
     "rpgmaker-xp", "rpgmaker-vx", "unity",
   ]),
   detect_engine: () => resolved({ results: [] }),
