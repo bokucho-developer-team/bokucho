@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 from dataclasses import replace
+from io import BytesIO, TextIOWrapper
 from pathlib import Path
 
 import pytest
@@ -47,6 +48,18 @@ def test_apply_without_the_window_patches_the_folder(tmp_path: Path) -> None:
 
     assert main([str(_write_patch(tmp_path)), "--apply", str(game)]) == 0
     assert (game / "Game.exe").read_bytes() == TRANSLATED
+
+
+def test_a_console_without_chinese_stops_nothing(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sys, "stdout", TextIOWrapper(BytesIO(), encoding="cp1252"))
+    game = tmp_path / "game"
+    game.mkdir()
+    (game / "Game.exe").write_bytes(ORIGINAL)
+    patch = str(_write_patch(tmp_path))
+    assert main([patch, "--apply", str(game)]) == 0
+    assert (game / "Game.exe").read_bytes() == TRANSLATED
+    assert main([patch, "--restore", str(game)]) == 0
+    assert (game / "Game.exe").read_bytes() == ORIGINAL
 
 
 def test_a_refusal_is_exit_code_one(tmp_path: Path, capsys) -> None:

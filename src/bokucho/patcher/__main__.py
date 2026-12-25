@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from io import TextIOWrapper
 from pathlib import Path
 
 from bokucho.patcher.core import PatchError, apply, restore, restored_message, unfilled_message
@@ -31,6 +32,9 @@ def main(argv: list[str] | None = None) -> int:
             show_error(message)
         return 1
     if headless:
+        if isinstance(sys.stdout, TextIOWrapper):
+            # A console may have no Chinese in its code page.
+            sys.stdout.reconfigure(errors="backslashreplace")
         try:
             if arguments[0] == "--restore":
                 #: The steps go to the console as they go to the window's log, and with them
