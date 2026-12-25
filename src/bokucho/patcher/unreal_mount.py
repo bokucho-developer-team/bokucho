@@ -1,4 +1,5 @@
-"""Install and restore an Unreal Engine translation: one ``_P.pak`` beside the game's archives.
+"""Install and restore an Unreal Engine translation: one ``_P.pak`` beside the game's archives,
+with a container of the assets whose own text changed where the game has containers.
 
 The engine mounts every archive in ``Content/Paks`` whose name ends in ``_P`` above the
 others, so its files replace theirs of the same name and no game file changes.
@@ -10,17 +11,34 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
-from pathlib import Path
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 from zipfile import BadZipFile, ZipFile
 
-from bokucho.patcher.core import SPARE_BYTES, FolderState, PatchError, State, _refusal, sha256_of
+from bokucho.patcher.core import (
+    SPARE_BYTES,
+    FolderState,
+    Log,
+    PatchError,
+    State,
+    _refusal,
+    sha256_of,
+)
 from bokucho.patcher.mount import BACKUP, UNREAL, _hash, _load, _target
 from bokucho.patcher.payload import Patch, safe_parts
+
+if TYPE_CHECKING:
+    from bokucho.engines.unreal import UnrealGame
 
 PAKS = "Content/Paks"
 _STATE = f"{BACKUP}/state.json"
 _TAIL = 1 << 20
+_ARCHIVE = ("_P.pak", "_P.utoc", "_P.ucas")
+_FILL = re.compile(r"fonts/fill-\d+\.ttf")
 
 
 def archive_identity(path: Path) -> str:
@@ -34,29 +52,64 @@ def archive_identity(path: Path) -> str:
         return hashlib.sha256(str(size).encode() + stream.read()).hexdigest()
 
 
-def _in_paks(name: object, ending: str) -> bool:
+def _in_paks(name: object, ending: str | tuple[str, ...]) -> bool:
     if not isinstance(name, str):
         return False
     parts = safe_parts(name)
     return len(parts) >= 4 and "/".join(parts[1:3]) == PAKS and name.endswith(ending)
 
 
-def _contents(data: bytes) -> tuple[str, bytes, dict[str, str]]:
-    """The archive's path and bytes, and the identity of the game archives it was made for."""
+@dataclass(frozen=True)
+class _Contents:
+    #: The files to add, by path from the game folder.
+    files: dict[str, bytes]
+    #: The identity of each game archive the patch was made for.
+    checks: dict[str, str]
+    #: What to add to each of the game's fonts, by the font's path in the archives.
+    fills: dict[str, bytes]
+    #: The translations of the texts an asset stores, by the asset's path in the archives and
+    #: then by the text's form and source.
+    texts: dict[str, dict[tuple[str, str], str]]
+
+    @property
+    def pak(self) -> str:
+        return next(name for name in self.files if name.endswith(".pak"))
+
+
+def _texts(metadata: dict) -> dict[str, dict[tuple[str, str], str]]:
+    texts = {
+        name: {(form, source): target for form, source, target in changes}
+        for name, changes in metadata.get("texts", {}).items()
+    }
+    for targets in texts.values():
+        if not all(isinstance(part, str) for key, to in targets.items() for part in (*key, to)):
+            raise ValueError("Invalid Unreal Engine patch")
+    return texts
+
+
+def _contents(data: bytes) -> _Contents:
     with ZipFile(io.BytesIO(data)) as archive:
         metadata = json.loads(archive.read("mount.json"))
-        names = [name for name in archive.namelist() if name != "mount.json"]
-        checks = metadata["checks"]
+        fonts, checks = metadata.get("fonts", {}), metadata["checks"]
+        if not isinstance(fonts, dict) or not isinstance(checks, dict):
+            raise ValueError("Invalid Unreal Engine patch")
+        names = set(archive.namelist()) - {"mount.json", *fonts.values()}
         if (
             metadata.get("kind") != UNREAL
-            or len(names) != 1
-            or not _in_paks(names[0], "_P.pak")
-            or not isinstance(checks, dict)
+            or len({PurePosixPath(name).with_suffix("") for name in names}) != 1
+            or sum(name.endswith(".pak") for name in names) != 1
+            or not all(_in_paks(name, _ARCHIVE) for name in names)
+            or not all(_FILL.fullmatch(fill) for fill in fonts.values())
             or not checks
             or not all(_in_paks(name, "") and _hash(digest) for name, digest in checks.items())
         ):
             raise ValueError("Invalid Unreal Engine patch")
-        return names[0], archive.read(names[0]), checks
+        return _Contents(
+            {name: archive.read(name) for name in sorted(names)},
+            checks,
+            {name: archive.read(fill) for name, fill in fonts.items()},
+            _texts(metadata),
+        )
 
 
 def _record(folder: Path) -> dict | None:
@@ -64,14 +117,12 @@ def _record(folder: Path) -> dict | None:
     if not path.is_file():
         return None
     record = _load(path)
-    if (
-        record["kind"] != UNREAL
-        or not _hash(record["payload"])
-        or not _in_paks(record["pak"], "_P.pak")
-        or not _hash(record["sha256"])
-    ):
+    if record["kind"] != UNREAL or not _hash(record["payload"]) or not record["files"]:
         raise ValueError("Invalid restore record")
-    _target(folder, record["pak"])
+    for name, digest in record["files"].items():
+        if not _in_paks(name, _ARCHIVE) or not _hash(digest):
+            raise ValueError("Invalid restore record")
+        _target(folder, name)
     return record
 
 
@@ -82,59 +133,121 @@ def installed_paks(folder: Path) -> frozenset[str]:
     """
     try:
         record = _record(folder)
-    except (OSError, KeyError, TypeError) as error:
+    except (OSError, KeyError, TypeError, AttributeError) as error:
         raise ValueError(f"{_STATE} cannot be read") from error
-    return frozenset() if record is None else frozenset({record["pak"]})
+    return frozenset() if record is None else frozenset(record["files"])
+
+
+def _completed(folder: Path, contents: _Contents, log: Log) -> dict[str, bytes]:
+    """The files to add, with what is made from the player's own game in them."""
+    from bokucho.engines.unreal import UnrealGame
+
+    if not contents.fills and not contents.texts:
+        return contents.files
+    try:
+        game = UnrealGame(folder)
+        game.files  # noqa: B018 - opens the archives
+    except Exception as error:  # noqa: BLE001 - the rest of the translation applies
+        log(f"讀不到遊戲封包（{error}），略過補字與素材內的文字；其他翻譯照常套用。")
+        return contents.files
+    files = dict(contents.files)
+    if contents.fills:
+        files[contents.pak] = _with_fonts(game, contents, log)
+    if contents.texts:
+        files |= _with_texts(game, contents, log)
+    return files
+
+
+def _with_texts(game: UnrealGame, contents: _Contents, log: Log) -> dict[str, bytes]:
+    """The container of the game's own assets with the texts they store translated."""
+    from bokucho.engines.unreal_iostore import Container, packed_container
+
+    log("正在翻譯遊戲素材內的文字。")
+    packages, version = [], 0
+    for name, targets in contents.texts.items():
+        try:
+            packages.append(game.retexted(name, targets))
+            archive = game.files[name.casefold()].archive
+            assert isinstance(archive, Container)
+            version = archive.list_version
+        except Exception as error:  # noqa: BLE001 - the rest of the translation applies
+            log(f"無法翻譯 {name} 內的文字（{error}），略過；其他翻譯照常套用。")
+    if not packages:
+        return {}
+    path = PurePosixPath(contents.pak)
+    identity = hashlib.sha256(contents.pak.encode()).digest()[:8]
+    toc, data = packed_container(game.shared, version, identity, packages)
+    return {str(path.with_suffix(".utoc")): toc, str(path.with_suffix(".ucas")): data}
+
+
+def _with_fonts(game: UnrealGame, contents: _Contents, log: Log) -> bytes:
+    """The patch's archive with the game's own fonts in it, the characters they lack added;
+    without those that cannot be: the translation applies."""
+    from bokucho.engines.unreal_font import filled_font
+    from bokucho.engines.unreal_pak import Pak, packed_pak
+
+    log("正在補上遊戲字型缺的字。")
+    filled = {}
+    for name, fill in contents.fills.items():
+        try:
+            filled[name] = filled_font(game.files[name.casefold()].read(), fill)
+        except Exception as error:  # noqa: BLE001 - a font fill never stops the translation
+            log(f"無法補上 {name} 缺的字（{error}），略過補字；翻譯照常套用。")
+    with TemporaryDirectory() as folder_name:
+        path = Path(folder_name) / "patch.pak"
+        path.write_bytes(contents.files[contents.pak])
+        pak = Pak(path)
+        return packed_pak({name: pak.read(name) for name in pak.names()} | filled, pak.footer)
 
 
 def inspect_unreal(folder: Path, patch: Patch) -> FolderState:
     assert patch.mount is not None
     try:
-        name, data, checks = _contents(patch.mount)
+        contents = _contents(patch.mount)
         record = _record(folder)
-        pak = _target(folder, name)
         if record is not None:
-            installed = (
-                record["payload"] == hashlib.sha256(patch.mount).hexdigest()
-                and pak.is_file()
-                and pak.read_bytes() == data
+            installed = record["payload"] == hashlib.sha256(patch.mount).hexdigest() and all(
+                (path := _target(folder, name)).is_file() and sha256_of(path) == digest
+                for name, digest in record["files"].items()
             )
             return FolderState(State.PATCHED if installed else State.UNKNOWN, True)
-        originals = {_target(folder, original): digest for original, digest in checks.items()}
+        originals = {_target(folder, name): digest for name, digest in contents.checks.items()}
         if not all(path.is_file() for path in originals):
             return FolderState(State.MISSING, False)
-        if pak.exists() or any(
+        if any(_target(folder, name).exists() for name in contents.files) or any(
             archive_identity(path) != digest for path, digest in originals.items()
         ):
             return FolderState(State.UNKNOWN, False)
         return FolderState(State.ORIGINAL, False)
-    except (OSError, ValueError, KeyError, TypeError, BadZipFile):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, BadZipFile):
         return FolderState(State.UNKNOWN, False)
 
 
-def install_unreal(folder: Path, patch: Patch) -> None:
+def install_unreal(folder: Path, patch: Patch, log: Log | None = None) -> None:
     assert patch.mount is not None
     if inspect_unreal(folder, patch).state is not State.ORIGINAL:
         raise PatchError(
             "不是補丁對應的 Unreal Engine 遊戲版本，或已套用補丁。請先還原，再重新套用。"
         )
-    name, data, _ = _contents(patch.mount)
-    pak = _target(folder, name)
+    contents = _contents(patch.mount)
+    files = _completed(folder, contents, log or (lambda _: None))
     backup = _target(folder, BACKUP)
     if backup.exists():
         raise PatchError(".bokucho-backup 已存在，請先還原或移到別處。")
-    if shutil.disk_usage(folder).free < len(data) + SPARE_BYTES:
+    if shutil.disk_usage(folder).free < sum(map(len, files.values())) + SPARE_BYTES:
         raise PatchError("磁碟空間不足，無法安裝補丁。")
     record = {
         "kind": UNREAL,
         "payload": hashlib.sha256(patch.mount).hexdigest(),
-        "pak": name,
-        "sha256": hashlib.sha256(data).hexdigest(),
+        "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
     }
     created: list[Path] = []
     try:
         backup.mkdir()
-        for path, content in ((backup / "state.json", json.dumps(record).encode()), (pak, data)):
+        for path, content in (
+            (backup / "state.json", json.dumps(record).encode()),
+            *((_target(folder, name), data) for name, data in files.items()),
+        ):
             with path.open("xb") as stream:
                 created.append(path)
                 stream.write(content)
@@ -154,17 +267,18 @@ def install_unreal(folder: Path, patch: Patch) -> None:
 
 
 def restore_unreal(folder: Path) -> list[str]:
-    """Take the archive away; return its name when it changed since, and stays."""
+    """Take the added files away; return the names of those that changed since, and stay."""
     try:
         record = _record(folder)
         if record is None:
             raise PatchError("找不到有效的 .bokucho-backup 還原備份。")
-        pak = _target(folder, record["pak"])
         left = []
-        if pak.is_file() and sha256_of(pak) != record["sha256"]:
-            left.append(record["pak"])
-        else:
-            pak.unlink(missing_ok=True)
+        for name, digest in record["files"].items():
+            path = _target(folder, name)
+            if path.is_file() and sha256_of(path) != digest:
+                left.append(name)
+            else:
+                path.unlink(missing_ok=True)
         backup = _target(folder, BACKUP)
         (backup / "state.json").unlink()
         if not any(backup.iterdir()):
@@ -172,5 +286,5 @@ def restore_unreal(folder: Path) -> list[str]:
         return left
     except PatchError:
         raise
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise PatchError(f"還原失敗，請保留 .bokucho-backup 再試一次。（{error}）") from error

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import struct
 import zlib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from bokucho.engines.unreal_binary import packed_string
@@ -67,10 +67,22 @@ def hashed_pak(
     return body + directory + index + footer
 
 
-def container(files: Mapping[str, bytes], key: bytes | None = None) -> tuple[bytes, bytes]:
-    """A ``.utoc`` of version 5 and its ``.ucas``, one zlib block for each file."""
+def identity(name: str) -> bytes:
+    """The identity of the package that the file ``name`` holds."""
+    return hashlib.sha256(name.encode()).digest()[:8]
+
+
+def container(
+    files: Mapping[str, bytes],
+    key: bytes | None = None,
+    *,
+    unnamed: Mapping[int, bytes] | None = None,
+) -> tuple[bytes, bytes]:
+    """A ``.utoc`` of version 5 and its ``.ucas``, one zlib block for each file; ``unnamed``
+    are chunks its directory does not name, by their kind."""
+    unnamed = unnamed or {}
     data = places = blocks = b""
-    for number, content in enumerate(files.values()):
+    for number, content in enumerate((*files.values(), *unnamed.values())):
         assert len(content) <= _BLOCK
         block = zlib.compress(content)
         places += (number * _BLOCK).to_bytes(5, "big") + len(content).to_bytes(5, "big")
@@ -79,7 +91,7 @@ def container(files: Mapping[str, bytes], key: bytes | None = None) -> tuple[byt
         data += encrypted(block, key) if key else block
     # Every file lies in one folder of its full path, and names follow the folders'.
     names = [part for name in files for part in name.rsplit("/", 1)]
-    folders = [(_NONE, 1, _NONE, _NONE)]
+    folders = [(_NONE, 1 if files else _NONE, _NONE, _NONE)]
     for at in range(len(files)):
         following = at + 2 if at + 1 < len(files) else _NONE
         folders.append((2 * at, _NONE, following, at))
@@ -90,13 +102,60 @@ def container(files: Mapping[str, bytes], key: bytes | None = None) -> tuple[byt
     directory += struct.pack("<I", len(names)) + b"".join(packed_string(name) for name in names)
     if key:
         directory = encrypted(directory, key)
+    count = len(files) + len(unnamed)
     header = struct.pack(
-        "<16sB3x9IQ16sB3xIQI", b"-==--==--==--==-", 5, 144, len(files), len(files), 12, 1, 32,
+        "<16sB3x9IQ16sB3xIQI", b"-==--==--==--==-", 5, 144, count, count, 12, 1, 32,
         _BLOCK, len(directory), 1, 1, bytes(16), 1 | (2 if key else 0) | 8, 0, 1 << 40, 0,
     ).ljust(144, b"\0")
     method = b"Zlib".ljust(32, b"\0")
-    toc = header + bytes(12 * len(files)) + places + blocks + method + directory
-    return toc + bytes(33 * len(files)), data
+    ids = b"".join(identity(name) + b"\0\0\0\1" for name in files)
+    ids += b"".join(bytes(11) + bytes([kind]) for kind in unnamed)
+    return header + ids + places + blocks + method + directory + bytes(33 * count), data
+
+
+#: The indices of classes in a program: a data table's, a texture's, a function's.
+TABLE, TEXTURE, FUNCTION = (number | 1 << 62 for number in (1, 2, 3))
+#: The class of an object that a Blueprint made.
+BLUEPRINT = 2 << 62
+
+
+def program_objects() -> bytes:
+    """The objects of a program, as the global container lists them."""
+    names = ("/Script/Engine", "DataTable", "Texture2D", "/Script/CoreUObject", "Function")
+    listed = struct.pack("<IIQ", len(names), sum(map(len, names)), 0) + bytes(8 * len(names))
+    listed += b"".join(len(name).to_bytes(2, "big") for name in names)
+    listed += "".join(names).encode()
+    engine, core = 8 | 1 << 62, 9 | 1 << 62
+    objects = [
+        (0, engine, 2**64 - 1), (1, TABLE, engine), (2, TEXTURE, engine),
+        (3, core, 2**64 - 1), (4, FUNCTION, core),
+    ]
+    listed += struct.pack("<I", len(objects))
+    return listed + b"".join(struct.pack("<IIQQQ", n, 0, at, to, 0) for n, at, to in objects)
+
+
+def package(objects: Sequence[tuple[int, bytes]]) -> bytes:
+    """A package of ``objects``, each a class and its data."""
+    first, at = 52, 0
+    header = first + 72 * len(objects)
+    entries = b""
+    for class_index, data in objects:
+        entries += struct.pack("<QQ16xQ32x", at, len(data), class_index)
+        at += len(data)
+    summary = struct.pack("<IIQIIiiii12x", 0, header, 0, 0, 0, first, first, first, header)
+    return summary + entries + b"".join(data for _, data in objects) + bytes.fromhex("C1832A9E")
+
+
+def package_list(needs: Mapping[str, Sequence[bytes]]) -> bytes:
+    """A container's list of the packages in the files ``needs`` names, and what each needs."""
+    entries, rest = b"", b""
+    for at, packages in enumerate(needs.values()):
+        place = 16 * (len(needs) - at) + len(rest) if packages else 0
+        entries += struct.pack("<4I", len(packages), place, 0, 0)
+        rest += b"".join(packages)
+    names = b"".join(identity(name) for name in needs)
+    listed = struct.pack("<IIQI", 0x496F436E, 4, 1, len(needs)) + names
+    return listed + struct.pack("<I", len(entries + rest)) + entries + rest + bytes(24)
 
 
 def program(key: bytes) -> bytes:
@@ -112,6 +171,11 @@ def program(key: bytes) -> bytes:
 def text_field(namespace: str, key: str, source: str) -> bytes:
     """A localizable text as a cooked asset holds it."""
     return bytes(5) + b"".join(packed_string(part) for part in (namespace, key, source))
+
+
+def marked_field(text: str) -> bytes:
+    """A text marked as the same in every language, as a cooked asset holds it."""
+    return struct.pack("<IbI", 2, -1, 1) + packed_string(text)
 
 
 def write_game(

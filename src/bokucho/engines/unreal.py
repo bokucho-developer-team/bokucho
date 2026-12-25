@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
+from hashlib import sha256
 from pathlib import Path
 
 from bokucho.application.contracts import (
@@ -17,15 +18,16 @@ from bokucho.application.contracts import (
     ProgressSink,
 )
 from bokucho.application.errors import InvalidProject
-from bokucho.engines import unreal_iostore, unreal_pak
+from bokucho.engines import unreal_iostore, unreal_pak, unreal_strings
 from bokucho.engines.base import EngineAdapter
 from bokucho.engines.unreal_binary import opens
 from bokucho.engines.unreal_iostore import Container
 from bokucho.engines.unreal_keys import candidate_keys, game_programs, parse_key
 from bokucho.engines.unreal_locres import Locres, Text, packed_locres, read_locres, source_hash
+from bokucho.engines.unreal_package import program_classes
 from bokucho.engines.unreal_pak import Pak
 from bokucho.engines.unreal_text import asset_texts
-from bokucho.language import normalize_language_tag
+from bokucho.language import matches_source_language, normalize_language_tag
 from bokucho.model import Context, TextUnit
 from bokucho.patcher.payload import safe_parts
 from bokucho.patcher.unreal_mount import PAKS, installed_paks
@@ -154,6 +156,45 @@ class UnrealGame:
             files.update((name.casefold(), _File(name, archive)) for name in archive.names())
         return files
 
+    @cached_property
+    def shared(self) -> Path:
+        """The container that describes the program, in a game that uses containers."""
+        return self.folder / "global.utoc"
+
+    @cached_property
+    def classes(self) -> unreal_strings.Classes | None:
+        """The classes of the game's program, or None when they cannot be read."""
+        if not self.shared.is_file():
+            return None
+        for key in (None, *self._keys):
+            try:
+                objects = Container(self.shared, key).only(unreal_iostore.PROGRAM_OBJECTS)
+                return unreal_strings.Classes(program_classes(objects), self.project)
+            except (OSError, ValueError, LookupError):
+                continue
+        return None
+
+    def rewritable(self, file: _File) -> bool:
+        """Whether the text stored in ``file`` can be changed there."""
+        if not isinstance(file.archive, Container) or self.classes is None:
+            return False
+        try:
+            return file.archive.list_version > 0
+        except ValueError:
+            return False
+
+    def retexted(
+        self, name: str, targets: Mapping[tuple[str, str], str]
+    ) -> unreal_iostore.Package:
+        """The package ``name`` with the texts it stores replaced, by form and text; a
+        ``ValueError`` when it does not hold them all."""
+        file = self.files.get(name.casefold())
+        if file is None or not self.rewritable(file):
+            raise ValueError(f"{name} is not there or cannot be changed")
+        assert isinstance(file.archive, Container) and self.classes is not None
+        data = unreal_strings.retexted(file.archive.read(file.name), self.classes, targets)
+        return file.archive.package(file.name, data)
+
     def own_files(self) -> Iterator[_File]:
         """The files that are the game's, not the engine's."""
         prefix = f"{_ENGINE}/".casefold()
@@ -253,7 +294,7 @@ class UnrealAdapter(EngineAdapter):
         token: CancellationToken = _NEVER_CANCELLED,
     ) -> list[TextUnit]:
         """The game's ``.locres`` text in the source language, or, when it has none, the text
-        inside its assets."""
+        inside its assets; then the text its assets store for every language."""
         game = self.game(game_path)
         token.raise_if_cancelled()
         files = game.files
@@ -264,7 +305,8 @@ class UnrealAdapter(EngineAdapter):
                     level=ProgressLevel.WARNING, detail=problem,
                 )
             )
-        units = self._locres_units(game) or self._asset_units(game, sink, token)
+        units = self._locres_units(game)
+        units += self._asset_units(game, not units, sink, token)
         if not units:
             languages = sorted({culture for target in game.locres().values() for culture in target})
             raise InvalidProject(
@@ -293,10 +335,17 @@ class UnrealAdapter(EngineAdapter):
         return units
 
     def _asset_units(
-        self, game: UnrealGame, sink: ProgressSink, token: CancellationToken
+        self, game: UnrealGame, localizable: bool, sink: ProgressSink, token: CancellationToken
     ) -> list[TextUnit]:
-        assets = [file for file in game.own_files() if file.name.lower().endswith(_ASSETS)]
+        """The text in the game's assets: what the assets store for every language, and what
+        can be localized when ``localizable`` asks for it."""
+        assets = [
+            file
+            for file in game.own_files()
+            if file.name.lower().endswith(_ASSETS) and (localizable or game.rewritable(file))
+        ]
         units: dict[tuple[str, str], TextUnit] = {}
+        stored = _StoredTexts(game, self.source_lang)
         for index, file in enumerate(assets, start=1):
             token.raise_if_cancelled()
             try:
@@ -314,16 +363,17 @@ class UnrealAdapter(EngineAdapter):
                 "asset": file.name,
                 "archive": file.archive.path.relative_to(game.root).as_posix(),
             }
-            for text in asset_texts(data):
+            for text in asset_texts(data) if localizable else ():
                 # The engine keeps one translation for each namespace and key.
                 units.setdefault((text.namespace, text.key), _unit("assets", *text, ref))
+            stored.add(file, data, ref)
             if index % _ASSETS_PER_EVENT == 0 or index == len(assets):
                 sink.publish(
                     ProgressEvent(
                         "extract", index, len(assets), "extract.file.read", detail=file.name
                     )
                 )
-        return list(units.values())
+        return [*units.values(), *stored.units()]
 
     def inject(
         self,
@@ -333,13 +383,21 @@ class UnrealAdapter(EngineAdapter):
         sink: ProgressSink = _NULL_PROGRESS,
         token: CancellationToken = _NEVER_CANCELLED,
     ) -> None:
-        """Write the ``.locres`` files that show the translation, by path from the game folder."""
+        """Write the ``.locres`` files and the assets that show the translation, by path from
+        the game folder."""
         del sink
         game = self.game(game_path)
         by_locres: dict[str, list[TextUnit]] = {}
         in_assets = []
+        assets = {}
+        for name, targets in stored_targets(units).items():
+            token.raise_if_cancelled()
+            try:
+                assets[name] = game.retexted(name, targets).data
+            except ValueError as exc:
+                raise InvalidProject(f"{name}: {exc}; extract the text again.") from exc
         for unit in units:
-            if not unit.target or unit.kind == "image":
+            if not unit.target or unit.kind == "image" or "form" in unit.engine_ref:
                 continue
             if locres := unit.engine_ref.get("locres"):
                 by_locres.setdefault(locres, []).append(unit)
@@ -352,13 +410,14 @@ class UnrealAdapter(EngineAdapter):
         if in_assets:
             locres = _asset_locres(in_assets)
             written.update(dict.fromkeys(self._free_locres(game), locres))
-        for name, locres in written.items():
+        packed = {name: packed_locres(locres) for name, locres in written.items()}
+        for name, data in (packed | assets).items():
             try:
                 path = Path(out_path).joinpath(*safe_parts(name))
             except ValueError as exc:
                 raise InvalidProject(f"The game's archive names an unsafe path: {name}") from exc
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(packed_locres(locres))
+            path.write_bytes(data)
 
     def _free_locres(self, game: UnrealGame) -> list[str]:
         """Where the translation of a game without text of its own language goes: every culture
@@ -374,6 +433,57 @@ class UnrealAdapter(EngineAdapter):
             for tag in dict.fromkeys((self.target_lang, self.source_lang, "en"))
             if tag != "und" and tag not in taken
         ]
+
+
+class _StoredTexts:
+    """The texts that assets store for every language, collected over the whole game."""
+
+    def __init__(self, game: UnrealGame, source_lang: str) -> None:
+        self._game = game
+        self._source_lang = source_lang
+        self._units: dict[tuple[str, str], TextUnit] = {}
+        self._in_code: set[str] = set()
+
+    def add(self, file: _File, data: bytes, ref: dict[str, str]) -> None:
+        if not self._game.rewritable(file):
+            return
+        classes = self._game.classes
+        assert classes is not None
+        try:
+            texts = unreal_strings.stored_texts(data, classes)
+            self._in_code.update(unreal_strings.code_strings(data, classes))
+        except ValueError:  # a package laid out in a way that is not known
+            return
+        for form, text in dict.fromkeys((text.form, text.text) for text in texts):
+            unit = self._units.get((form, text))
+            if unit is None:
+                # A game may look one string up by another, so both get one translation.
+                unit = self._units[form, text] = TextUnit(
+                    id=f"stored:{form}:{sha256(text.encode()).hexdigest()[:16]}",
+                    source=text,
+                    context=Context(scene=file.name.rsplit("/", 1)[-1].partition(".")[0]),
+                    engine_ref={**ref, "file": "stored", "form": form, "assets": []},
+                )
+            unit.engine_ref["assets"].append(file.name)
+
+    def units(self) -> Iterator[TextUnit]:
+        for (form, text), unit in self._units.items():
+            # A plain string that code spells out may be a name the game compares.
+            if form == unreal_strings.PLAIN and (
+                text in self._in_code or not matches_source_language(text, self._source_lang)
+            ):
+                continue
+            yield unit
+
+
+def stored_targets(units: list[TextUnit]) -> dict[str, dict[tuple[str, str], str]]:
+    """The translations of texts that assets store, by asset and then by form and text."""
+    targets: dict[str, dict[tuple[str, str], str]] = {}
+    for unit in units:
+        if unit.target and (form := unit.engine_ref.get("form")):
+            for name in unit.engine_ref["assets"]:
+                targets.setdefault(name, {})[form, unit.source] = unit.target
+    return targets
 
 
 def _translated(game: UnrealGame, name: str, units: list[TextUnit]) -> Locres:

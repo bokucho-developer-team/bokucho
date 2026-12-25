@@ -56,7 +56,11 @@ before extracting a game that needs them.
 For Unreal Engine 4 and 5, the patch adds one archive to `Content/Paks` whose name ends
 in `_P`, which the engine loads above the game's own. The translation takes the place of
 the source language, so set the game to that language. The game's files stay as they are;
-**Restore** deletes the added archive. This patch does not carry translated pictures.
+**Restore** deletes what was added. The patcher adds the characters the game's fonts lack to
+copies of the player's own game fonts, and changes text stored directly in assets in copies
+of the player's own assets, inside the added files. Some strings are names the game compares:
+if a feature breaks once one is translated, clear that translation. This patch does not carry
+translated pictures.
 
 Try patches on a copy of your game folder first.
 

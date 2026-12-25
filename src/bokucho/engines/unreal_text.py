@@ -18,9 +18,15 @@ from bokucho.engines.unreal_binary import Reader
 _ASCII_STRING = re.compile(rb"\0\0([\x21-\x7e][\x20-\x7e]*\0)")
 #: The key the editor gives a text it creates.
 _EDITOR_KEY = re.compile(rb"\x21\0\0\0[0-9A-F]{32}\0")
+#: An empty namespace is written as no characters, or as its terminator alone.
+_EMPTY = (bytes(4), b"\1\0\0\0\0")
+#: A text literal in a Blueprint's compiled code: its source, key and namespace, each a string
+#: of one-byte or two-byte characters.
+_LITERAL_STRING = rb"(?:\x1f([\x01-\x7f]{0,65535}+)\0|\x34((?:[^\0].|\0[^\0]){0,65535}+)\0\0)"
+_LITERAL = re.compile(rb"\x29\x01" + _LITERAL_STRING * 3, re.DOTALL)
 _CONTROL = re.compile(r"[\0-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _TEXT_FLAGS = 0xFF
-_CULTURE_INVARIANT = 2
+CULTURE_INVARIANT = 2
 _MOST_ENTRIES = 1 << 16
 
 
@@ -45,14 +51,13 @@ def _localizable(data: bytes, at: int) -> bool:
     if at < 5:
         return False
     flags, history = struct.unpack_from("<Ib", data, at - 5)
-    return flags <= _TEXT_FLAGS and not flags & _CULTURE_INVARIANT and history == 0
+    return flags <= _TEXT_FLAGS and not flags & CULTURE_INVARIANT and history == 0
 
 
 def _text(data: bytes, at: int, namespace: bool) -> Found | None:
     """The text whose namespace, or whose key after an empty namespace, is at ``at``."""
-    if not namespace and data[max(0, at - 4) : at] != bytes(4):
-        return None
-    if not _localizable(data, at if namespace else at - 4):
+    starts = [at] if namespace else [at - len(e) for e in _EMPTY if data.endswith(e, 0, at)]
+    if not any(_localizable(data, start) for start in starts):
         return None
     reader = Reader(data, at)
     text = AssetText(_string(reader) if namespace else "", _string(reader), _string(reader))
@@ -83,8 +88,23 @@ def _found(data: bytes, at: int) -> Found | None:
     return None
 
 
-def asset_texts(data: bytes) -> Iterator[AssetText]:
-    """Every localizable text of an asset, those of a string table included."""
+def _code_texts(data: bytes) -> Iterator[AssetText]:
+    """The text literals of an asset's Blueprint code."""
+    for match in _LITERAL.finditer(data):
+        parts = match.groups(b"")
+        try:
+            source, key, namespace = (
+                parts[at].decode("ascii") + parts[at + 1].decode("utf-16-le") for at in (0, 2, 4)
+            )
+        except UnicodeDecodeError:
+            continue
+        if key and source.strip() and not _CONTROL.search(source + key + namespace):
+            yield AssetText(namespace, key, source)
+
+
+def localizable_spans(data: bytes) -> Iterator[tuple[list[AssetText], int, int]]:
+    """The localizable texts and string tables among an asset's fields, each with where its
+    namespace starts and its last string ends."""
     at = 0
     while match := _ASCII_STRING.search(data, at):
         # The pattern starts inside the string's length, whose last two bytes are zero.
@@ -94,4 +114,11 @@ def asset_texts(data: bytes) -> Iterator[AssetText]:
             continue
         if found := _found(data, start):
             texts, at = found
-            yield from (text for text in texts if text.source.strip())
+            yield texts, start, at
+
+
+def asset_texts(data: bytes) -> Iterator[AssetText]:
+    """Every localizable text of an asset, those of string tables and code included."""
+    yield from _code_texts(data)
+    for texts, _, _ in localizable_spans(data):
+        yield from (text for text in texts if text.source.strip())

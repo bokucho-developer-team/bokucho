@@ -25,8 +25,11 @@ from bokucho.qa import without_markup
 
 try:
     from fontTools import subset
+    from fontTools.cffLib import TopDict
+    from fontTools.pens.boundsPen import BoundsPen
     from fontTools.pens.cu2quPen import Cu2QuPen
-    from fontTools.pens.recordingPen import DecomposingRecordingPen
+    from fontTools.pens.recordingPen import DecomposingRecordingPen, RecordingPen
+    from fontTools.pens.t2CharStringPen import T2CharStringPen
     from fontTools.pens.ttGlyphPen import TTGlyphPen
     from fontTools.ttLib import TTFont, newTable
     from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
@@ -219,12 +222,43 @@ def rename_family(font: TTFont, family: str) -> None:
         names.setName(value, name_id, 3, 1, 0x409)
 
 
+def _cff(font: TTFont) -> TopDict:
+    return font["CFF "].cff.topDictIndex[0]
+
+
+def _add_glyf_glyph(base: TTFont, name: str, outline: RecordingPen) -> str:
+    pen = TTGlyphPen(None)
+    outline.replay(pen)
+    glyph = pen.glyph()
+    glyph.recalcBounds(base["glyf"])
+    base["glyf"][name] = glyph
+    return name
+
+
+def _add_cff_glyph(base: TTFont, name: str, outline: RecordingPen) -> str:
+    """Add a glyph to ``base``'s CFF outlines; return its name, a number in a CID-keyed font."""
+    top = _cff(base)
+    private = getattr(top, "Private", None)
+    if hasattr(top, "ROS"):
+        name = f"cid{top.CIDCount:05d}"
+        top.CIDCount += 1
+        top.FDSelect.append(0)
+        private = top.FDArray[0].Private
+    pen = T2CharStringPen(None, None)
+    outline.replay(pen)
+    top.CharStrings.charStringsIndex.append(pen.getCharString(private, top.GlobalSubrs))
+    top.CharStrings.charStrings[name] = len(top.CharStrings.charStringsIndex) - 1
+    top.charset.append(name)
+    return name
+
+
 def merged_font(base: TTFont, fill: TTFont, family: str) -> TTFont:
     """``base`` drawing every character of ``fill`` it lacks, renamed to ``family``.
 
     ``fill`` is already in ``base``'s units: its outlines and advances are copied as they are.
     """
-    glyf, hmtx = base["glyf"], base["hmtx"]
+    hmtx = base["hmtx"]
+    add_glyph = _add_glyf_glyph if "glyf" in base else _add_cff_glyph
     mapped = base.getBestCmap()
     names = set(base.getGlyphOrder())
     fill_glyphs = fill.getGlyphSet()
@@ -236,18 +270,17 @@ def merged_font(base: TTFont, fill: TTFont, family: str) -> TTFont:
         name = source if source not in names else f"{source}.bokucho"
         recording = DecomposingRecordingPen(fill_glyphs)
         fill_glyphs[source].draw(recording)
-        pen = TTGlyphPen(None)
-        recording.replay(pen)
-        glyph = pen.glyph()
-        glyph.recalcBounds(glyf)
-        glyf[name] = glyph
-        hmtx[name] = (fill["hmtx"][source][0], getattr(glyph, "xMin", 0))
+        name = add_glyph(base, name, recording)
+        bounds = BoundsPen(None)
+        recording.replay(bounds)
+        left, _, _, high = bounds.bounds or (0, 0, 0, ascent)
+        hmtx[name] = (fill["hmtx"][source][0], round(left))
         if "vmtx" in base:
-            top = ascent - getattr(glyph, "yMax", ascent)
-            base["vmtx"][name] = (base["head"].unitsPerEm, top)
+            base["vmtx"][name] = (base["head"].unitsPerEm, ascent - round(high))
         names.add(name)
         added[code] = name
-    base.setGlyphOrder(list(glyf.glyphOrder))
+    order = base["glyf"].glyphOrder if "glyf" in base else _cff(base).charset
+    base.setGlyphOrder(list(order))
     # Per-glyph device caches; optional, and stale once glyphs are added.
     for tag in ("hdmx", "LTSH"):
         if tag in base:

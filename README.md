@@ -34,11 +34,11 @@ Bokucho 是開源的遊戲翻譯工作台。它把遊戲裡的文字和圖片整
 | RPG Maker XP / VX / VX Ace | `.rxdata`、`.rvdata`、`.rvdata2` 資料，以及 `.rgssad`、`.rgss2a`、`.rgss3a` 封包 | 是 |
 | Ren'Py | 由官方 SDK 產生的 `game/tl/` 翻譯檔 | 否 |
 | Unity（Windows，Mono / IL2CPP） | TextAsset、MonoBehaviour、程式碼裡的字串，以及 `text_files` 指定的文字檔 | 是 |
-| Unreal Engine 4 / 5（Windows） | `Content/Paks` 裡的 `.locres` 文字；沒有來源語言的 `.locres` 時，改讀素材裡的可在地化文字與字串表。支援 `.pak` 與 `.utoc` / `.ucas`、AES 加密、Zlib / Gzip / Zstd / Oodle 壓縮 | 否 |
+| Unreal Engine 4 / 5（Windows） | `Content/Paks` 裡的 `.locres` 文字；沒有來源語言的 `.locres` 時，改讀素材裡的可在地化文字與字串表。用 IoStore 的 UE 5.4 到 5.6 遊戲，還會讀標成不可翻譯的文字，以及介面、資料表與藍圖物件裡的非拉丁字母字串。支援 `.pak` 與 `.utoc` / `.ucas`、AES 加密、Zlib / Gzip / Zstd / Oodle 壓縮 | 否 |
 
 補丁檔名為 `<專案>-<來源語言>2<目標語言>-patcher.exe`，例如 `MyGame-ja2zh-tw-patcher.exe`。玩家把它放進遊戲資料夾執行即可。Unity 補丁套用時要連網，依遊戲的 Unity 版本下載 BepInEx 與 XUnity.AutoTranslator。
 
-Unreal Engine 補丁只在 `Content/Paks` 加一個結尾是 `_P` 的封包（例如 `MyGame-Windows_0_P.pak`），引擎會讓它優先於原本的封包，遊戲檔案不會改動。翻譯會取代遊戲裡的來源語言，所以遊戲語言要設成來源語言。加密的遊戲會自動從遊戲程式找出金鑰；找不到時，在 `project.toml` 的 `[engine]` 設定 `aes_key = "0x..."`（64 個十六進位數字）。封包有開發者簽章（`.sig`）的遊戲只能擷取與翻譯，不能做補丁；LZ4 壓縮的封包還不能讀。
+Unreal Engine 補丁只在 `Content/Paks` 加一個結尾是 `_P` 的封包（例如 `MyGame-Windows_0_P.pak`；用 IoStore 的遊戲還有同名的 `.utoc` / `.ucas`），引擎會讓它優先於原本的封包，遊戲檔案不會改動。遊戲字型缺的字，會在玩家電腦上從玩家自己的遊戲字型補好，放進這個封包。直接存在素材裡的文字，也是在玩家電腦上改寫玩家自己的素材，放進同名的 `.utoc` / `.ucas`；補丁不含遊戲素材。寫在執行檔或藍圖程式碼裡的字串不會擷取。有些字串是遊戲拿來比對的名稱，翻譯後若功能異常，請清空該條譯文。翻譯會取代遊戲裡的來源語言，所以遊戲語言要設成來源語言。加密的遊戲會自動從遊戲程式找出金鑰；找不到時，在 `project.toml` 的 `[engine]` 設定 `aes_key = "0x..."`（64 個十六進位數字）；補丁不帶這組金鑰，所以這種遊戲若把字型或素材也加密，就不能補字或改寫素材裡的文字。封包有開發者簽章（`.sig`）的遊戲只能擷取與翻譯，不能做補丁；LZ4 壓縮的封包還不能讀。
 
 Godot 尚不支援翻譯；KiriKiri 遊戲的加密封包也還不支援（引擎自己打亂的劇本可以翻譯）。
 

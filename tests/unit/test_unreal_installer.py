@@ -9,22 +9,41 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.t2CharStringPen import T2CharStringPen
+from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib import TTFont
 
+from bokucho.application import rgss_font
 from bokucho.application.errors import InvalidProject
 from bokucho.application.projects import CreateProjectRequest, create_project
 from bokucho.application.release import build_patch
 from bokucho.engines.unreal import UnrealAdapter
+from bokucho.engines.unreal_font import font_file
+from bokucho.engines.unreal_iostore import Container
 from bokucho.engines.unreal_locres import Locres, Text, packed_locres, read_locres
 from bokucho.engines.unreal_pak import Pak
 from bokucho.model import StringFile
 from bokucho.patcher.__main__ import main
-from bokucho.patcher.core import State, inspect
+from bokucho.patcher.core import State, apply, inspect
 from bokucho.patcher.payload import read_patch
 from bokucho.project import Project
-from unreal_archives import KEY, hashed_pak, write_game
+from unreal_archives import (
+    KEY,
+    TABLE,
+    container,
+    hashed_pak,
+    identity,
+    marked_field,
+    package,
+    package_list,
+    program_objects,
+    write_game,
+)
 
 LOCRES = "MyGame/Content/Localization/Game/ja/Game.locres"
 PATCH = "MyGame/Content/Paks/MyGame-Windows_0_P.pak"
+FONT = "MyGame/Content/Fonts/Title.ufont"
 TEXTS = [Text("UI", "Start", 11, "はじめる"), Text("UI", "Quit", 12, "やめる")]
 
 
@@ -132,3 +151,171 @@ def test_a_release_with_nothing_translated_is_refused(project) -> None:
     project.save_string_file(string_file, "Game.json")
     with pytest.raises(InvalidProject, match="Nothing is translated"):
         _built(project)
+
+
+def _font(characters: str, cff: bool = False, family: str = "Title") -> bytes:
+    """A face that draws a square for each of ``characters``."""
+    names = [".notdef", *(f"uni{ord(c):04X}" for c in characters)]
+    builder = FontBuilder(1000, isTTF=not cff)
+    builder.setupGlyphOrder(names)
+    builder.setupCharacterMap({ord(c): f"uni{ord(c):04X}" for c in characters})
+    pen = T2CharStringPen(1000, None) if cff else TTGlyphPen(None)
+    pen.moveTo((0, 0))
+    for corner in ((0, 800), (800, 800), (800, 0)):
+        pen.lineTo(corner)
+    pen.closePath()
+    if cff:
+        square = pen.getCharString()
+        builder.setupCFF("Title", {}, dict.fromkeys(names, square), {})
+    else:
+        builder.setupGlyf(dict.fromkeys(names, pen.glyph()))
+    builder.setupHorizontalMetrics(dict.fromkeys(names, (1000, 0)))
+    builder.setupHorizontalHeader(ascent=900, descent=-100)
+    builder.setupNameTable({"familyName": family, "styleName": "Regular"})
+    builder.setupOS2()
+    builder.setupPost()
+    out = BytesIO()
+    builder.save(out)
+    return out.getvalue()
+
+
+@pytest.fixture
+def donor(tmp_path: Path, monkeypatch) -> None:
+    folder = tmp_path / "donors"
+    folder.mkdir()
+    (folder / "n.ttf").write_bytes(_font("日本開始", family="Noto Sans TC"))
+    monkeypatch.setattr(rgss_font, "donor_dirs", lambda: [folder])
+
+
+def _add_font(game: Path, ufont: bytes) -> None:
+    pak = hashed_pak({LOCRES: packed_locres(Locres(1, TEXTS)), FONT: ufont}, KEY)
+    (game / "MyGame" / "Content" / "Paks" / "MyGame-Windows.pak").write_bytes(pak)
+
+
+@pytest.mark.parametrize("cff", [False, True])
+@pytest.mark.parametrize("sized", [False, True])
+def test_the_games_font_draws_the_translation(game, project, donor, cff, sized) -> None:
+    font = _font("日本はじめる", cff)
+    _add_font(game, len(font).to_bytes(4, "little") + font + bytes(4) if sized else font)
+    executable = _built(project)
+    assert main([str(executable), "--apply", str(game)]) == 0
+    assert inspect(game, read_patch(executable.read_bytes())).state is State.PATCHED
+
+    pak = Pak(game / PATCH)
+    ufont = pak.read(FONT)
+    assert ufont.endswith(bytes(4)) or not sized
+    before, after = TTFont(BytesIO(font)), TTFont(BytesIO(font_file(ufont)))
+    assert set(after.getBestCmap()) == set(before.getBestCmap()) | set(map(ord, "開始"))
+    glyph = after.getBestCmap()[ord("開")]
+    assert after["hmtx"][glyph] == (1000, 0)
+    assert ("CFF " in after) is cff
+    assert (after["hhea"].ascent, after["head"].yMax) == (before["hhea"].ascent, 800)
+    assert read_locres(pak.read(LOCRES)).texts[0].text == "開始"
+    assert "MyGame/Content/Bokucho-font-license.txt" in pak.names()
+
+    assert main([str(executable), "--restore", str(game)]) == 0
+    assert not (game / PATCH).exists()
+
+
+def test_a_font_that_cannot_be_read_leaves_the_translation(
+    game, project, donor, monkeypatch
+) -> None:
+    _add_font(game, _font("日本はじめる"))
+    executable = _built(project)
+
+    def broken(*_):
+        raise ValueError("broken font")
+
+    monkeypatch.setattr("bokucho.engines.unreal_font.filled_font", broken)
+    steps: list[str] = []
+    apply(game, read_patch(executable.read_bytes()), steps.append)
+    assert any(FONT in step and "broken font" in step for step in steps)
+    pak = Pak(game / PATCH)
+    assert FONT not in pak.names()
+    assert read_locres(pak.read(LOCRES)).texts[0].text == "開始"
+
+
+def test_a_game_with_containers_gets_an_empty_one_beside_the_patch(game, project) -> None:
+    paks = game / "MyGame" / "Content" / "Paks"
+    for name in ("global", "MyGame-Windows"):
+        toc, data = container({"MyGame/Content/a.uasset": b"asset"})
+        (paks / f"{name}.utoc").write_bytes(toc)
+        (paks / f"{name}.ucas").write_bytes(data)
+    before = _snapshot(game)
+    executable = _built(project)
+    assert main([str(executable), "--apply", str(game)]) == 0
+    beside = (game / PATCH).with_suffix(".utoc")
+    assert Container(beside).names() == []
+    assert beside.with_suffix(".ucas").read_bytes() == b""
+    # The added container is not taken for the game's.
+    assert [unit.source for unit in UnrealAdapter("ja").extract(game)] == ["はじめる", "やめる"]
+    assert main([str(executable), "--restore", str(game)]) == 0
+    assert _snapshot(game) == before
+
+
+ITEM = "MyGame/Content/Item.uasset"
+
+
+@pytest.fixture
+def stored(game: Path, project: Project) -> Project:
+    """The project of a game with a translated text that its asset stores."""
+    paks = game / "MyGame" / "Content" / "Paks"
+    item = {ITEM: package([(TABLE, marked_field("音量") + b"\7")])}
+    for name, files, unnamed in (
+        ("global", {}, {5: program_objects()}),
+        ("MyGame-Windows", item, {6: package_list({ITEM: [b"needed_1"]})}),
+    ):
+        toc, data = container(files, unnamed=unnamed)
+        (paks / f"{name}.utoc").write_bytes(toc)
+        (paks / f"{name}.ucas").write_bytes(data)
+    units = UnrealAdapter("ja").extract(game)
+    for unit in units:
+        unit.target = {"はじめる": "開始", "音量": "聲音大小"}.get(unit.source, "")
+    project.save_string_file(StringFile(source_file="Game", units=units), "Game.json")
+    return Project.load(project.root)
+
+
+def test_text_an_asset_stores_is_changed_in_the_players_own_copy(game, stored) -> None:
+    before = _snapshot(game)
+    executable = _built(stored)
+    patch = read_patch(executable.read_bytes())
+    assert patch.mount is not None
+    with ZipFile(BytesIO(patch.mount)) as archive:
+        # None of the game's own assets is in the patch.
+        assert archive.read(str(Path(PATCH).with_suffix(".ucas").as_posix())) == b""
+
+    assert main([str(executable), "--apply", str(game)]) == 0
+    assert inspect(game, patch).state is State.PATCHED
+    (changed,) = Container((game / PATCH).with_suffix(".utoc")).packages()
+    assert changed.identity == identity(ITEM)
+    assert changed.data == package([(TABLE, marked_field("聲音大小") + b"\7")])
+    assert changed.needs == (b"needed_1", b"")
+    assert read_locres(Pak(game / PATCH).read(LOCRES)).texts[0].text == "開始"
+
+    assert main([str(executable), "--restore", str(game)]) == 0
+    assert _snapshot(game) == before
+
+
+def test_an_asset_that_cannot_be_changed_leaves_the_translation(game, stored, monkeypatch) -> None:
+    executable = _built(stored)
+
+    def broken(*_):
+        raise ValueError("broken asset")
+
+    monkeypatch.setattr("bokucho.engines.unreal_strings.retexted", broken)
+    steps: list[str] = []
+    apply(game, read_patch(executable.read_bytes()), steps.append)
+    assert any(ITEM in step and "broken asset" in step for step in steps)
+    assert Container((game / PATCH).with_suffix(".utoc")).names() == []
+    assert read_locres(Pak(game / PATCH).read(LOCRES)).texts[0].text == "開始"
+
+
+def test_a_translation_of_stored_text_alone_makes_a_patch(game, stored) -> None:
+    string_file = stored.load_string_files()[0]
+    for unit in string_file.units:
+        if unit.source != "音量":
+            unit.target = ""
+    stored.save_string_file(string_file, "Game.json")
+    assert main([str(_built(stored)), "--apply", str(game)]) == 0
+    assert Pak(game / PATCH).names() == []
+    assert len(Container((game / PATCH).with_suffix(".utoc")).packages()) == 1

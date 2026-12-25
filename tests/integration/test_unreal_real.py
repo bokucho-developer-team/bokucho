@@ -32,7 +32,8 @@ def test_extraction_finds_text_with_unique_ids(game):
 
 def test_every_locres_reads_the_same_once_written_again(game):
     files = [file for cultures in game.locres().values() for file in cultures.values()]
-    assert files
+    if not files:
+        pytest.skip("the game keeps its text in its assets")
     for file in files:
         locres = read_locres(file.read())
         assert read_locres(packed_locres(locres)) == locres

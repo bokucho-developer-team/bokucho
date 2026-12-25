@@ -11,12 +11,29 @@ from bokucho.application.errors import InvalidProject
 from bokucho.detect import detect
 from bokucho.engines.unreal import UnrealAdapter, UnrealGame
 from bokucho.engines.unreal_binary import packed_string
-from bokucho.engines.unreal_iostore import Container
+from bokucho.engines.unreal_iostore import Container, Package, packed_container
 from bokucho.engines.unreal_keys import candidate_keys
 from bokucho.engines.unreal_locres import Locres, Text, packed_locres, read_locres, source_hash
+from bokucho.engines.unreal_package import exports
 from bokucho.engines.unreal_pak import Pak, packed_pak, read_footer
+from bokucho.engines.unreal_strings import Classes
 from bokucho.engines.unreal_text import asset_texts
-from unreal_archives import KEY, container, hashed_pak, program, text_field, write_game
+from unreal_archives import (
+    BLUEPRINT,
+    FUNCTION,
+    KEY,
+    TABLE,
+    TEXTURE,
+    container,
+    hashed_pak,
+    marked_field,
+    package,
+    package_list,
+    program,
+    program_objects,
+    text_field,
+    write_game,
+)
 
 JA = "MyGame/Content/Localization/Game/ja/Game.locres"
 EN = "MyGame/Content/Localization/Game/en/Game.locres"
@@ -107,6 +124,28 @@ def test_asset_text_is_found_beside_other_bytes() -> None:
     ]
 
 
+def test_a_text_whose_empty_namespace_has_its_terminator_is_found() -> None:
+    field = bytes(5) + b"\1\0\0\0\0" + packed_string("0F" * 16) + packed_string("つづきから")
+    assert [tuple(text) for text in asset_texts(b"\x80?" + field + b"\2\2")] == [
+        ("", "0F" * 16, "つづきから")
+    ]
+
+
+def test_text_literals_of_blueprint_code_are_found() -> None:
+    def ascii_string(text: str) -> bytes:
+        return b"\x1f" + text.encode() + b"\0"
+
+    def wide_string(text: str) -> bytes:
+        return b"\x34" + text.encode("utf-16-le") + b"\0\0"
+
+    literal = b"\x29\1" + wide_string("残り {0} 日\n") + ascii_string("AB12") + ascii_string("")
+    named = b"\x29\1" + ascii_string("Quit") + wide_string("終了") + ascii_string("UI")
+    invariant = b"\x29\2" + ascii_string("debug")
+    assert [tuple(text) for text in asset_texts(b"\x0b" + literal + invariant + named)] == [
+        ("", "AB12", "残り {0} 日\n"), ("UI", "終了", "Quit"),
+    ]
+
+
 @pytest.mark.parametrize("index_encrypted", [True, False])
 def test_an_encrypted_game_is_read_with_the_key_in_its_program(tmp_path, index_encrypted) -> None:
     pak = hashed_pak(
@@ -179,6 +218,104 @@ def test_text_inside_assets_is_translated_when_no_locres_has_the_language(tmp_pa
     # The game's own English stays.
     text = [Text("", "A1", source_hash("古い手紙"), "舊信")]
     assert written == {"ja": text, "zh-Hant": text}
+
+
+TABLE_ASSET, DOOR_ASSET = "MyGame/Content/Items.uasset", "MyGame/Content/Door.umap"
+
+
+def _stored_game(tmp_path: Path, assets: dict[str, bytes], paks: dict[str, bytes]) -> Path:
+    """A game whose container holds ``assets``, each a package."""
+    toc, data = container(assets, unnamed={6: package_list(dict.fromkeys(assets, ()))})
+    shared, shared_data = container({}, unnamed={5: program_objects()})
+    return write_game(tmp_path / "game", {
+        "MyGame-Windows.pak": hashed_pak(paks),
+        "MyGame-Windows.utoc": toc,
+        "MyGame-Windows.ucas": data,
+        "global.utoc": shared,
+        "global.ucas": shared_data,
+    })
+
+
+def test_text_that_no_translation_file_changes_is_changed_in_its_asset(tmp_path) -> None:
+    letter = text_field("", "0F" * 16, "手紙")
+    plain, tail = packed_string("ドアを開ける"), b"\7tail"
+    fields = b"\3\1" + marked_field("音量") + bytes(3) + letter + plain
+    game = _stored_game(
+        tmp_path,
+        {
+            TABLE_ASSET: package([(TEXTURE, plain), (TABLE, fields), (BLUEPRINT, tail)]),
+            DOOR_ASSET: package([(BLUEPRINT, plain + packed_string("Door"))]),
+        },
+        {JA: _locres(("UI", "Start", "はじめる"))},
+    )
+    adapter = UnrealAdapter("ja", "zh-tw")
+    start, door, volume = sorted(adapter.extract(game), key=lambda unit: unit.source)
+    assert [unit.source for unit in (start, door, volume)] == ["はじめる", "ドアを開ける", "音量"]
+    assert sorted(door.engine_ref["assets"]) == [DOOR_ASSET, TABLE_ASSET]
+
+    door.target, volume.target = "開門", "聲音的大小"
+    adapter.inject([start, door, volume], game, tmp_path / "out")
+    table = (tmp_path / "out" / TABLE_ASSET).read_bytes()
+    texture, changed, last = (table[found.start : found.end] for found in exports(table))
+    assert texture == plain
+    assert changed == (
+        b"\3\1" + marked_field("聲音的大小") + bytes(3) + letter
+        + packed_string("開門")
+    )
+    assert last == tail
+    assert table.endswith(tail + bytes.fromhex("C1832A9E"))
+    assert packed_string("開門") in (tmp_path / "out" / DOOR_ASSET).read_bytes()
+
+
+def test_a_string_that_code_compares_or_of_another_language_is_left(tmp_path) -> None:
+    code = b"\x34" + "釣り".encode("utf-16-le") + b"\0\0"
+    strings = ("釣り", "看板", "钓鱼的人们", "낚시를 하자")
+    fields = b"".join(packed_string(text) for text in strings)
+    game = _stored_game(
+        tmp_path, {TABLE_ASSET: package([(FUNCTION, code), (TABLE, fields)])}, {"a": b"b"}
+    )
+    assert [unit.source for unit in UnrealAdapter("ja").extract(game)] == ["看板"]
+
+
+def test_stored_text_is_left_in_a_container_newer_than_can_be_written(tmp_path) -> None:
+    asset = package([(TABLE, packed_string("看板"))])
+    game = _stored_game(
+        tmp_path, {TABLE_ASSET: asset}, {JA: _locres(("UI", "Start", "はじめる"))}
+    )
+    toc = game / "MyGame" / "Content" / "Paks" / "MyGame-Windows.utoc"
+    data = bytearray(toc.read_bytes())
+    data[16] = 9
+    toc.write_bytes(data)
+    assert [unit.source for unit in UnrealAdapter("ja").extract(game)] == ["はじめる"]
+
+
+def test_what_a_class_says_of_itself_is_no_text() -> None:
+    paths = {TABLE: "/Script/UMG.TextBlock", TEXTURE: "/Script/UMG.WidgetBlueprintGeneratedClass"}
+    data = package([(TABLE, b""), (TEXTURE, b""), (BLUEPRINT, b"")])
+    classes = Classes(paths, "MyGame")
+    assert [classes.holds_text(found) for found in exports(data)] == [True, False, True]
+
+
+@pytest.mark.parametrize("damage", [b"", b"\0" * 60, "short"])
+def test_a_package_laid_out_in_an_unknown_way_is_refused(damage) -> None:
+    data = package([(TABLE, b"data")])[:-6] if damage == "short" else damage
+    with pytest.raises(ValueError, match="package"):
+        exports(data)
+
+
+def test_a_written_container_gives_back_its_packages(tmp_path) -> None:
+    like, _ = container({})
+    (tmp_path / "like.utoc").write_bytes(like)
+    packages = [
+        Package(b"package1", b"a" * 70_000, (b"needed_1needed_2", b"")),
+        Package(b"package2", b"b", (b"", b"shader hash 20 bytes")),
+    ]
+    toc, data = packed_container(tmp_path / "like.utoc", 5, b"identity", packages)
+    (tmp_path / "a.utoc").write_bytes(toc)
+    (tmp_path / "a.ucas").write_bytes(data)
+    written = Container(tmp_path / "a.utoc")
+    assert written.list_version == 5
+    assert written.packages() == packages
 
 
 def test_a_game_without_the_language_names_those_it_has(tmp_path) -> None:

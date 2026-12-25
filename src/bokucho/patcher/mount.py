@@ -269,7 +269,7 @@ def install_mount(folder: Path, patch: Patch, log: Log | None = None) -> None:
     if mount_kind(patch) == UNREAL:
         from bokucho.patcher.unreal_mount import install_unreal
 
-        install_unreal(folder, patch)
+        install_unreal(folder, patch, log)
         return
     created: list[Path] = []
     directories: list[Path] = []
