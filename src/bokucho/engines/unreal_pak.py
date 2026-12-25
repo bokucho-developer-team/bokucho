@@ -8,6 +8,7 @@ import struct
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from bokucho.engines.unreal_binary import (
     AES_BLOCK,
@@ -171,22 +172,24 @@ class Pak:
     def _unpacked(self, entry: Entry) -> bytes:
         with self.path.open("rb") as stream:
             if not entry.method:
-                stream.seek(entry.offset + entry.header)
-                stored = stream.read(aligned(entry.size) if entry.encrypted else entry.size)
-                return self._plain(stored, entry)[: entry.size]
+                return self._stored(stream, entry, entry.header, entry.size)
             pieces = []
             left = entry.size
             for start, end in entry.blocks:
-                stream.seek(entry.offset + start)
-                length = end - start
-                stored = stream.read(aligned(length) if entry.encrypted else length)
+                stored = self._stored(stream, entry, start, end - start)
                 size = min(left, entry.block_size)
-                pieces.append(decompress(entry.method, self._plain(stored, entry)[:length], size))
+                pieces.append(decompress(entry.method, stored, size))
                 left -= size
         return b"".join(pieces)
 
-    def _plain(self, data: bytes, entry: Entry) -> bytes:
-        return decrypt(data, self.key) if entry.encrypted and self.key else data
+    def _stored(self, stream: BinaryIO, entry: Entry, start: int, length: int) -> bytes:
+        """``length`` bytes of a file as the archive holds them, decrypted."""
+        stream.seek(entry.offset + start)
+        size = aligned(length) if entry.encrypted else length
+        data = stream.read(size)
+        if len(data) != size:
+            raise ValueError("the archive is cut short")
+        return decrypt(data, self.key)[:length] if entry.encrypted and self.key else data
 
     def _name(self, name: str) -> str:
         return f"{self.mount}{name}".replace("//", "/").removeprefix(MOUNT)

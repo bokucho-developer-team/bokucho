@@ -78,6 +78,15 @@ def test_a_pak_whose_file_ends_too_early_is_refused(tmp_path) -> None:
         pak.read("a")
 
 
+def test_a_pak_block_that_runs_past_the_end_is_refused(tmp_path) -> None:
+    pak = _open(tmp_path, hashed_pak({"a": b"text"}))
+    entry = pak._found("a")
+    ((start, _),) = entry.blocks
+    pak._entries["a"] = replace(entry, blocks=((start, pak.path.stat().st_size + 1),))
+    with pytest.raises(ValueError, match="cut short"):
+        pak.read("a")
+
+
 @pytest.mark.parametrize("data", [zlib.compress(b"text")[:-4], zlib.compress(b"text and more")])
 def test_compressed_data_of_another_length_is_refused(data) -> None:
     assert decompress("Zlib", zlib.compress(b"text"), 4) == b"text"

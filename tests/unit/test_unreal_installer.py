@@ -195,8 +195,11 @@ def test_a_patch_stopped_before_it_lists_a_file_is_recovered(game, stored, stop)
         "import itertools, os, sys\n"
         "from bokucho.patcher import core\n"
         "from bokucho.patcher.__main__ import main\n"
-        "made = itertools.count(1)\n"
-        f"core._journal = lambda *_: next(made) == {stop} and os._exit(9)\n"
+        "made, journal = itertools.count(1), core._journal\n"
+        "def stop(path, own):\n"
+        f"    if own is not None and next(made) == {stop}: os._exit(9)\n"
+        "    journal(path, own)\n"
+        "core._journal = stop\n"
         "main(sys.argv[1:])\n"
     )
     command = [sys.executable, "-c", stopping, executable, "--apply", str(game)]
@@ -211,13 +214,23 @@ def test_a_patch_stopped_before_it_lists_a_file_is_recovered(game, stored, stop)
     assert not (game / ".bokucho-backup").exists()
 
 
-def test_a_file_with_something_in_it_at_a_scratch_name_is_kept(game, stored) -> None:
+@pytest.mark.parametrize("data", [b"", b"someone's"])
+def test_a_file_at_a_scratch_name_that_no_patcher_made_is_kept(game, stored, data) -> None:
     executable = str(_built(stored))
     kept = game / ".bokucho-backup" / "state.json.bokucho-tmp"
     kept.parent.mkdir()
-    kept.write_bytes(b"someone's")
+    kept.write_bytes(data)
     assert main([executable, "--apply", str(game)]) == 1
-    assert kept.read_bytes() == b"someone's"
+    assert kept.read_bytes() == data
+    shutil.rmtree(kept.parent)
+
+    assert main([executable, "--apply", str(game)]) == 0
+    beside = game / f"{PATCH}.bokucho-tmp"
+    beside.write_bytes(data)
+    assert main([executable, "--restore", str(game)]) == 0
+    assert beside.read_bytes() == data
+    assert main([executable, "--apply", str(game)]) == 1
+    assert beside.read_bytes() == data
 
 
 def _font(

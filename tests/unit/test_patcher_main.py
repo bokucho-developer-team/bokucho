@@ -1195,8 +1195,9 @@ def test_the_list_is_whole_however_little_each_write_takes(
     monkeypatch.undo()
 
     assert seen[0].startswith(core._LOCK_MARK)
-    lines = seen[0][len(core._LOCK_MARK) :].splitlines()
-    assert sorted(json.loads(line)[0] for line in lines) == sorted(
+    lines = [json.loads(line) for line in seen[0][len(core._LOCK_MARK) :].splitlines()]
+    # A line without the file itself announces the one about to be made.
+    assert sorted(name for name, _, inode in lines if inode is not None) == sorted(
         ["Game.exe.bokucho-tmp", f"{RECORD}.bokucho-tmp", "font.ttf.bokucho-tmp"]
     )
     assert sorted(path.name for path in game.iterdir()) == ["Game.exe"]
