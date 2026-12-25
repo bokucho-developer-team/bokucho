@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterator, Mapping
+from bisect import bisect_left
+from collections.abc import Iterable, Iterator, Mapping
 from typing import NamedTuple
 
 from bokucho.engines.unreal_binary import Reader, packed_string
@@ -98,9 +99,27 @@ def _plain(data: bytes, export: Export) -> Iterator[int]:
         yield match.start()
 
 
+class _Taken:
+    """The stretches of a package that hold a text already, in order."""
+
+    def __init__(self, spans: Iterable[tuple[int, int]]) -> None:
+        ordered = sorted(spans)
+        self._starts = [start for start, _ in ordered]
+        self._ends = [end for _, end in ordered]
+
+    def take(self, start: int, end: int) -> bool:
+        """Take a stretch; False when part of it is taken."""
+        at = bisect_left(self._starts, end)
+        if at and self._ends[at - 1] > start:
+            return False
+        self._starts.insert(at, start)
+        self._ends.insert(at, end)
+        return True
+
+
 def stored_texts(data: bytes, classes: Classes) -> list[Stored]:
     """The texts of a package that no translation file changes, in order."""
-    taken = [(start, end) for _, start, end in localizable_spans(data)]
+    taken = _Taken((start, end) for _, start, end in localizable_spans(data))
     found: list[Stored] = []
     for export in filter(classes.holds_text, exports(data)):
         for form, places in ((MARKED, _marked), (PLAIN, _plain)):
@@ -109,8 +128,7 @@ def stored_texts(data: bytes, classes: Classes) -> list[Stored]:
                 if string is None or form == PLAIN and not _beyond_latin(string[1]):
                     continue
                 end, text = string
-                if all(end <= low or high <= start for low, high in taken):
-                    taken.append((start, end))
+                if taken.take(start, end):
                     found.append(Stored(start, end, form, text))
     return sorted(found)
 

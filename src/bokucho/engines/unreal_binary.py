@@ -117,7 +117,10 @@ def decompress(method: str, data: bytes, size: int) -> bytes:
     name = method.casefold()
     try:
         if name in ("zlib", "gzip"):
-            plain = zlib.decompressobj(zlib.MAX_WBITS | 32).decompress(data, size)
+            stream = zlib.decompressobj(zlib.MAX_WBITS | 32)
+            plain = stream.decompress(data, size + 1)
+            if len(plain) == size and not stream.eof:
+                raise ValueError(f"{method} data is cut short")
         elif name == "zstd":
             plain = zstd.decompress(data)
         elif name == "oodle":

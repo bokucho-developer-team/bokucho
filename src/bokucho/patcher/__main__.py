@@ -37,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
                 #: the warning a damaged record leaves: the record is gone once restore ends.
                 print(restored_message(restore(Path(arguments[1]), patch, print)))
             else:
-                apply(Path(arguments[1]), patch)
+                apply(Path(arguments[1]), patch, print)
                 if unfilled := unfilled_message(patch, Path(arguments[1])):
                     print(unfilled, file=sys.stderr)
         except PatchError as error:

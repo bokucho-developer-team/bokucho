@@ -10,9 +10,10 @@ from zipfile import ZipFile
 
 import pytest
 from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
-from fontTools.ttLib import TTFont
+from fontTools.ttLib import TTCollection, TTFont
 
 from bokucho.application import rgss_font
 from bokucho.application.errors import InvalidProject
@@ -24,6 +25,7 @@ from bokucho.engines.unreal_iostore import Container
 from bokucho.engines.unreal_locres import Locres, Text, packed_locres, read_locres
 from bokucho.engines.unreal_pak import Pak
 from bokucho.model import StringFile
+from bokucho.patcher import unreal_mount
 from bokucho.patcher.__main__ import main
 from bokucho.patcher.core import State, apply, inspect
 from bokucho.patcher.payload import read_patch
@@ -136,6 +138,36 @@ def test_restore_keeps_an_archive_that_changed(game, project, capsys) -> None:
     assert main([str(executable), "--restore", str(game)]) == 0
     assert PATCH in capsys.readouterr().out
     assert (game / PATCH).read_bytes() == b"changed"
+    # It is still not the game's own, until the player takes it away.
+    assert [unit.source for unit in UnrealAdapter("ja").extract(game)] == ["はじめる", "やめる"]
+    (game / PATCH).unlink()
+    assert main([str(executable), "--restore", str(game)]) == 0
+    assert not (game / ".bokucho-backup").exists()
+
+
+def test_the_pak_that_completes_the_patch_goes_in_last(game, stored, monkeypatch) -> None:
+    written, write = [], unreal_mount._rewrite
+
+    def noted(path, *args, **options):
+        written.append(path.name)
+        return write(path, *args, **options)
+
+    monkeypatch.setattr(unreal_mount, "_rewrite", noted)
+    assert main([str(_built(stored)), "--apply", str(game)]) == 0
+    assert (written[0], written[-1]) == ("state.json", Path(PATCH).name)
+
+
+def test_a_patch_stopped_partway_is_restored(game, stored) -> None:
+    before = _snapshot(game)
+    executable = _built(stored)
+    # Stopped before the record is written, a patcher leaves this and nothing else.
+    (game / ".bokucho-backup").mkdir()
+    assert main([str(executable), "--apply", str(game)]) == 0
+    (game / PATCH).unlink()
+    (game / PATCH).with_suffix(".utoc").unlink()
+    assert main([str(executable), "--restore", str(game)]) == 0
+    assert _snapshot(game) == before
+    assert not (game / ".bokucho-backup").exists()
 
 
 def test_a_game_with_signed_archives_is_not_patched(game, project) -> None:
@@ -153,10 +185,12 @@ def test_a_release_with_nothing_translated_is_refused(project) -> None:
         _built(project)
 
 
-def _font(characters: str, cff: bool = False, family: str = "Title") -> bytes:
+def _font(
+    characters: str, cff: bool = False, family: str = "Title", upem: int = 1000
+) -> bytes:
     """A face that draws a square for each of ``characters``."""
     names = [".notdef", *(f"uni{ord(c):04X}" for c in characters)]
-    builder = FontBuilder(1000, isTTF=not cff)
+    builder = FontBuilder(upem, isTTF=not cff)
     builder.setupGlyphOrder(names)
     builder.setupCharacterMap({ord(c): f"uni{ord(c):04X}" for c in characters})
     pen = T2CharStringPen(1000, None) if cff else TTGlyphPen(None)
@@ -209,12 +243,33 @@ def test_the_games_font_draws_the_translation(game, project, donor, cff, sized) 
     glyph = after.getBestCmap()[ord("開")]
     assert after["hmtx"][glyph] == (1000, 0)
     assert ("CFF " in after) is cff
+    if cff:
+        drawn = after["CFF "].cff.topDictIndex[0].CharStrings[glyph]
+        drawn.draw(BoundsPen(None))
+        assert drawn.width == 1000
     assert (after["hhea"].ascent, after["head"].yMax) == (before["hhea"].ascent, 800)
     assert read_locres(pak.read(LOCRES)).texts[0].text == "開始"
     assert "MyGame/Content/Bokucho-font-license.txt" in pak.names()
 
     assert main([str(executable), "--restore", str(game)]) == 0
     assert not (game / PATCH).exists()
+
+
+def test_each_face_of_a_collection_gets_what_it_lacks(game, project, donor) -> None:
+    collection, out = TTCollection(), BytesIO()
+    collection.fonts = [
+        TTFont(BytesIO(_font("日本はじめる開始"))),
+        TTFont(BytesIO(_font("日本はじめる", upem=2000))),
+    ]
+    collection.save(out)
+    _add_font(game, out.getvalue())
+    assert main([str(_built(project)), "--apply", str(game)]) == 0
+    first, second = TTCollection(BytesIO(Pak(game / PATCH).read(FONT))).fonts
+    assert first.getBestCmap().keys() == second.getBestCmap().keys()
+    assert first.getGlyphOrder() == collection.fonts[0].getGlyphOrder()
+    # The square of the second face is 800 of its own units high, and so is what it gets.
+    glyph = second["glyf"][second.getBestCmap()[ord("開")]]
+    assert glyph.yMax == pytest.approx(800, abs=1)
 
 
 def test_a_font_that_cannot_be_read_leaves_the_translation(
@@ -310,12 +365,44 @@ def test_an_asset_that_cannot_be_changed_leaves_the_translation(game, stored, mo
     assert read_locres(Pak(game / PATCH).read(LOCRES)).texts[0].text == "開始"
 
 
-def test_a_translation_of_stored_text_alone_makes_a_patch(game, stored) -> None:
+@pytest.fixture
+def only_stored(stored: Project) -> Path:
+    """The patch of a game whose only translated text is stored in its asset."""
     string_file = stored.load_string_files()[0]
     for unit in string_file.units:
         if unit.source != "音量":
             unit.target = ""
     stored.save_string_file(string_file, "Game.json")
-    assert main([str(_built(stored)), "--apply", str(game)]) == 0
+    return _built(stored)
+
+
+def test_an_asset_reached_through_a_link_is_not_read(
+    game, only_stored, tmp_path, symlink, capsys
+) -> None:
+    data = game / "MyGame" / "Content" / "Paks" / "MyGame-Windows.ucas"
+    outside = data.rename(tmp_path / "outside.ucas")
+    symlink(data, outside)
+    before = _snapshot(game)
+    assert main([str(only_stored), "--apply", str(game)]) == 1
+    assert "MyGame-Windows.ucas is a link" in capsys.readouterr().out
+    assert _snapshot(game) == before
+
+
+def test_a_patch_that_would_translate_nothing_is_not_installed(
+    game, only_stored, monkeypatch
+) -> None:
+    def broken(*_):
+        raise ValueError("broken asset")
+
+    monkeypatch.setattr("bokucho.engines.unreal_strings.retexted", broken)
+    before = _snapshot(game)
+    assert main([str(only_stored), "--apply", str(game)]) == 1
+    assert _snapshot(game) == before
+    monkeypatch.undo()
+    assert main([str(only_stored), "--apply", str(game)]) == 0
+
+
+def test_a_translation_of_stored_text_alone_makes_a_patch(game, only_stored) -> None:
+    assert main([str(only_stored), "--apply", str(game)]) == 0
     assert Pak(game / PATCH).names() == []
     assert len(Container((game / PATCH).with_suffix(".utoc")).packages()) == 1

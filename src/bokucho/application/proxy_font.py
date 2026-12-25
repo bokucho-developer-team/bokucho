@@ -226,17 +226,24 @@ def _cff(font: TTFont) -> TopDict:
     return font["CFF "].cff.topDictIndex[0]
 
 
-def _add_glyf_glyph(base: TTFont, name: str, outline: RecordingPen) -> str:
+def _add_glyf_glyph(
+    base: TTFont, name: str, outline: RecordingPen, advance: int
+) -> tuple[str, int]:
+    """Add a glyph to ``base``'s TrueType outlines; return its name and top."""
     pen = TTGlyphPen(None)
     outline.replay(pen)
     glyph = pen.glyph()
     glyph.recalcBounds(base["glyf"])
     base["glyf"][name] = glyph
-    return name
+    base["hmtx"][name] = (advance, getattr(glyph, "xMin", 0))
+    return name, getattr(glyph, "yMax", base["hhea"].ascent)
 
 
-def _add_cff_glyph(base: TTFont, name: str, outline: RecordingPen) -> str:
-    """Add a glyph to ``base``'s CFF outlines; return its name, a number in a CID-keyed font."""
+def _add_cff_glyph(
+    base: TTFont, name: str, outline: RecordingPen, advance: int
+) -> tuple[str, int]:
+    """Add a glyph to ``base``'s CFF outlines; return its name, a number in a CID-keyed font,
+    and its top."""
     top = _cff(base)
     private = getattr(top, "Private", None)
     if hasattr(top, "ROS"):
@@ -244,12 +251,18 @@ def _add_cff_glyph(base: TTFont, name: str, outline: RecordingPen) -> str:
         top.CIDCount += 1
         top.FDSelect.append(0)
         private = top.FDArray[0].Private
-    pen = T2CharStringPen(None, None)
+    # An outline without a width has the default one; any other is counted from the nominal.
+    usual = advance == private.defaultWidthX
+    pen = T2CharStringPen(None if usual else advance - private.nominalWidthX, None)
     outline.replay(pen)
     top.CharStrings.charStringsIndex.append(pen.getCharString(private, top.GlobalSubrs))
     top.CharStrings.charStrings[name] = len(top.CharStrings.charStringsIndex) - 1
     top.charset.append(name)
-    return name
+    bounds = BoundsPen(None)
+    outline.replay(bounds)
+    left, _, _, high = bounds.bounds or (0, 0, 0, base["hhea"].ascent)
+    base["hmtx"][name] = (advance, round(left))
+    return name, round(high)
 
 
 def merged_font(base: TTFont, fill: TTFont, family: str) -> TTFont:
@@ -257,7 +270,6 @@ def merged_font(base: TTFont, fill: TTFont, family: str) -> TTFont:
 
     ``fill`` is already in ``base``'s units: its outlines and advances are copied as they are.
     """
-    hmtx = base["hmtx"]
     add_glyph = _add_glyf_glyph if "glyf" in base else _add_cff_glyph
     mapped = base.getBestCmap()
     names = set(base.getGlyphOrder())
@@ -270,13 +282,9 @@ def merged_font(base: TTFont, fill: TTFont, family: str) -> TTFont:
         name = source if source not in names else f"{source}.bokucho"
         recording = DecomposingRecordingPen(fill_glyphs)
         fill_glyphs[source].draw(recording)
-        name = add_glyph(base, name, recording)
-        bounds = BoundsPen(None)
-        recording.replay(bounds)
-        left, _, _, high = bounds.bounds or (0, 0, 0, ascent)
-        hmtx[name] = (fill["hmtx"][source][0], round(left))
+        name, high = add_glyph(base, name, recording, fill["hmtx"][source][0])
         if "vmtx" in base:
-            base["vmtx"][name] = (base["head"].unitsPerEm, ascent - round(high))
+            base["vmtx"][name] = (base["head"].unitsPerEm, ascent - high)
         names.add(name)
         added[code] = name
     order = base["glyf"].glyphOrder if "glyf" in base else _cff(base).charset

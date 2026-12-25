@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import struct
+import zlib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -10,7 +12,7 @@ import pytest
 from bokucho.application.errors import InvalidProject
 from bokucho.detect import detect
 from bokucho.engines.unreal import UnrealAdapter, UnrealGame
-from bokucho.engines.unreal_binary import packed_string
+from bokucho.engines.unreal_binary import decompress, packed_string
 from bokucho.engines.unreal_iostore import Container, Package, packed_container
 from bokucho.engines.unreal_keys import candidate_keys
 from bokucho.engines.unreal_locres import Locres, Text, packed_locres, read_locres, source_hash
@@ -66,6 +68,58 @@ def test_a_container_gives_back_its_files(tmp_path, key) -> None:
     (tmp_path / "a.ucas").write_bytes(data)
     opened = Container(tmp_path / "a.utoc", key)
     assert {name: opened.read(name) for name in opened.names()} == files
+
+
+def test_a_pak_whose_file_ends_too_early_is_refused(tmp_path) -> None:
+    pak = _open(tmp_path, hashed_pak({"a": bytes(range(256)) * 700}))
+    entry = pak._found("a")
+    pak._entries["a"] = replace(entry, blocks=entry.blocks[:1])
+    with pytest.raises(ValueError, match="not as long"):
+        pak.read("a")
+
+
+@pytest.mark.parametrize("data", [zlib.compress(b"text")[:-4], zlib.compress(b"text and more")])
+def test_compressed_data_of_another_length_is_refused(data) -> None:
+    assert decompress("Zlib", zlib.compress(b"text"), 4) == b"text"
+    with pytest.raises(ValueError, match="data is"):
+        decompress("Zlib", data, 4)
+
+
+def _one_file(tmp_path: Path, at: int, new: bytes) -> Path:
+    """A container of the file ``a/b``, with ``new`` written at ``at`` in its table."""
+    toc, data = container({"a/b": b"padTEXT"})
+    (tmp_path / "a.utoc").write_bytes(toc[:at] + new + toc[at + len(new) :])
+    (tmp_path / "a.ucas").write_bytes(data)
+    return tmp_path / "a.utoc"
+
+
+@pytest.mark.parametrize(
+    ("at", "new"),
+    [
+        pytest.param(44, bytes(4), id="blocks without a size"),
+        pytest.param(236, bytes(4), id="a folder beside itself"),
+        pytest.param(268, bytes(4), id="a file after itself"),
+        pytest.param(177, b"\2", id="a compression method without a name"),
+    ],
+)
+def test_a_damaged_container_is_refused(tmp_path, at, new) -> None:
+    with pytest.raises(ValueError):  # noqa: PT011 - each damage has a message of its own
+        Container(_one_file(tmp_path, at, new)).read("a/b")
+
+
+def test_a_file_may_start_inside_a_block(tmp_path) -> None:
+    place = (3).to_bytes(5, "big") + (4).to_bytes(5, "big")
+    assert Container(_one_file(tmp_path, 156, place)).read("a/b") == b"TEXT"
+
+
+def test_a_container_whose_data_is_cut_short_is_refused(tmp_path) -> None:
+    (tmp_path / "like.utoc").write_bytes(container({})[0])
+    packages = [Package(b"package1", b"a" * 70_000, (b"", b""))]
+    toc, data = packed_container(tmp_path / "like.utoc", 5, b"identity", packages)
+    (tmp_path / "a.utoc").write_bytes(toc)
+    (tmp_path / "a.ucas").write_bytes(data[:66_000])
+    with pytest.raises(ValueError, match="cut short"):
+        Container(tmp_path / "a.utoc")._chunk(0)
 
 
 def test_a_written_pak_is_no_newer_than_the_game_reads(tmp_path) -> None:
@@ -287,6 +341,38 @@ def test_stored_text_is_left_in_a_container_newer_than_can_be_written(tmp_path) 
     data[16] = 9
     toc.write_bytes(data)
     assert [unit.source for unit in UnrealAdapter("ja").extract(game)] == ["はじめる"]
+
+
+@pytest.mark.parametrize("language", ["ja", "en"])
+def test_a_container_without_its_data_leaves_the_rest_readable(tmp_path, language) -> None:
+    letter = {"MyGame/Content/Letter.uasset": text_field("", "A1", "Letter")}
+    game = _stored_game(
+        tmp_path,
+        {TABLE_ASSET: package([(TABLE, packed_string("看板"))])},
+        {JA: _locres(("UI", "Start", "はじめる"))} | letter,
+    )
+    (game / "MyGame" / "Content" / "Paks" / "MyGame-Windows.ucas").unlink()
+    (unit,) = UnrealAdapter(language).extract(game)
+    assert unit.source == {"ja": "はじめる", "en": "Letter"}[language]
+
+
+def test_texts_of_different_places_have_different_ids(tmp_path) -> None:
+    pak = hashed_pak({JA: _locres(("a\\", "b,c", "一"), ("a,b", "c", "二"))})
+    game = write_game(tmp_path / "game", {"MyGame-Windows.pak": pak})
+    first, second = UnrealAdapter("ja").extract(game)
+    assert first.id != second.id
+
+
+def test_a_translation_with_no_language_to_take_is_refused(tmp_path) -> None:
+    game = write_game(tmp_path / "game", {"MyGame-Windows.pak": hashed_pak({
+        EN: _locres(("", "A1", "Old letter")),
+        "MyGame/Content/Letter.uasset": text_field("", "A1", "古い手紙"),
+    })})
+    adapter = UnrealAdapter("und", "en")
+    (unit,) = adapter.extract(game)
+    unit.target = "Letter"
+    with pytest.raises(InvalidProject, match="no place"):
+        adapter.inject([unit], game, tmp_path / "out")
 
 
 def test_what_a_class_says_of_itself_is_no_text() -> None:

@@ -9,6 +9,7 @@ import re
 import shutil
 from collections import Counter
 from hashlib import sha256
+from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -304,16 +305,11 @@ def write_unreal_mount(project: Project, destination: Path, work: Path) -> None:
         path.relative_to(work).as_posix(): path.read_bytes()
         for path in sorted(work.rglob("*.locres"))
     }
-    if not files and any("form" not in unit.engine_ref for unit in units):
-        raise InvalidProject(
-            "The game holds another translation in every language it may start in, so there is "
-            "no place for this one."
-        )
     like = read_footer(next(path for path in game.paths if path.suffix.lower() == ".pak"))
     fills = _unreal_font_fills(game, [unit.target for unit in units], work)
     if fills:
         files[f"{game.project}/Content/Bokucho-font-license.txt"] = b"\n\n".join(
-            sorted({fill.license for fill in fills.values()})
+            sorted({fill.license for faces in fills.values() for fill in faces if fill})
         )
     pak = destination.joinpath(*safe_parts(game.patch_name()))
     pak.parent.mkdir(parents=True)
@@ -328,11 +324,14 @@ def write_unreal_mount(project: Project, destination: Path, work: Path) -> None:
     # A player may lack an optional archive, so only the one most of the text is in counts.
     archive = Counter(unit.engine_ref["archive"] for unit in units).most_common(1)[0][0]
     checks = {archive: archive_identity(game.root.joinpath(*safe_parts(archive)))}
-    fonts = {}
-    for index, (name, fill) in enumerate(fills.items()):
-        fonts[name] = f"fonts/fill-{index}.ttf"
+    fonts: dict[str, list[str | None]] = {}
+    numbers = count()
+    for name, faces in fills.items():
+        fonts[name] = [f"fonts/fill-{next(numbers)}.ttf" if fill else None for fill in faces]
         (destination / "fonts").mkdir(exist_ok=True)
-        (destination / fonts[name]).write_bytes(fill.fill)
+        for file, fill in zip(fonts[name], faces, strict=True):
+            if file and fill:
+                (destination / file).write_bytes(fill.fill)
     # The assets are the game's, so the player's patcher changes the player's own.
     texts = {
         name: [[form, source, target] for (form, source), target in targets.items()]
@@ -344,21 +343,26 @@ def write_unreal_mount(project: Project, destination: Path, work: Path) -> None:
     )
 
 
-def _unreal_font_fills(game: UnrealGame, texts: list[str], work: Path) -> dict[str, FontFill]:
-    """What draws the characters each of the game's fonts lacks, by the font's path."""
+def _unreal_font_fills(
+    game: UnrealGame, texts: list[str], work: Path
+) -> dict[str, list[FontFill | None]]:
+    """What draws the characters each face of the game's fonts lacks, by the font's path."""
     from bokucho.application.rgss_font import fill_face
-    from bokucho.engines.unreal_font import font_file, game_fonts
+    from bokucho.engines.unreal_font import face_count, font_file, game_fonts
 
     fills = {}
     copy = work / "font"
     work.mkdir(exist_ok=True)
     for name in game_fonts(game):
         try:
-            copy.write_bytes(font_file(game.files[name.casefold()].read()))
-            fill = fill_face(copy, 0, name, texts, cff=True)
+            font = font_file(game.files[name.casefold()].read())
+            copy.write_bytes(font)
+            faces = [
+                fill_face(copy, face, name, texts, cff=True) for face in range(face_count(font))
+            ]
         except Exception as error:  # noqa: BLE001 - a font fill never stops a release
             _log.warning("Font fill of %s skipped: %s", name, error)
             continue
-        if fill is not None:
-            fills[name] = fill
+        if any(faces):
+            fills[name] = faces
     return fills

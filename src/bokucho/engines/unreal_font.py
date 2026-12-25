@@ -7,6 +7,7 @@ Roboto names a font to fall back to.
 from __future__ import annotations
 
 import struct
+from collections.abc import Sequence
 from io import BytesIO
 
 from fontTools.ttLib import TTCollection, TTFont
@@ -16,7 +17,8 @@ from bokucho.engines.unreal import UnrealGame
 
 #: The faces of the engine's Roboto, and the font they fall back to.
 _ENGINE_FACES = "engine/content/enginefonts/faces/"
-_STARTS = (b"\0\1\0\0", b"OTTO", b"true", b"ttcf")
+_COLLECTION = b"ttcf"
+_STARTS = (b"\0\1\0\0", b"OTTO", b"true", _COLLECTION)
 
 
 def game_fonts(game: UnrealGame) -> list[str]:
@@ -46,7 +48,13 @@ def _wrapped(font: bytes, like: bytes) -> bytes:
     return struct.pack("<I", len(font)) + font + like[4 + size :]
 
 
-def _filled(base: TTFont, fill: bytes) -> TTFont:
+def face_count(font: bytes) -> int:
+    return int.from_bytes(font[8:12], "big") if font.startswith(_COLLECTION) else 1
+
+
+def _filled(base: TTFont, fill: bytes | None) -> TTFont:
+    if fill is None:
+        return base
     with TTFont(BytesIO(fill)) as add:
         merged = merged_font(base, add, base["name"].getBestFamilyName() or "Font")
         if "glyf" in merged:
@@ -55,14 +63,17 @@ def _filled(base: TTFont, fill: bytes) -> TTFont:
     return merged
 
 
-def filled_font(ufont: bytes, fill: bytes) -> bytes:
-    """``ufont`` with the characters of the font ``fill`` that it lacks."""
+def filled_font(ufont: bytes, fills: Sequence[bytes | None]) -> bytes:
+    """``ufont`` with the characters each of its faces lacks, from the font in ``fills`` that
+    is for that face."""
     data, out = font_file(ufont), BytesIO()
+    if len(fills) != face_count(data):
+        raise ValueError("the font has another number of faces")
     # Slate takes a line's height from the font's bounds, which stay the game's.
-    if data.startswith(b"ttcf"):
+    if data.startswith(_COLLECTION):
         collection = TTCollection(BytesIO(data), recalcBBoxes=False)
-        collection.fonts = [_filled(font, fill) for font in collection.fonts]
+        collection.fonts = list(map(_filled, collection.fonts, fills))
         collection.save(out)
     else:
-        _filled(TTFont(BytesIO(data), recalcBBoxes=False), fill).save(out)
+        _filled(TTFont(BytesIO(data), recalcBBoxes=False), fills[0]).save(out)
     return _wrapped(out.getvalue(), ufont)

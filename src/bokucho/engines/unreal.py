@@ -68,7 +68,7 @@ class _File:
     def read(self) -> bytes:
         try:
             return self.archive.read(self.name)
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             raise InvalidProject(
                 f"{self.name} in {self.archive.path.name} cannot be read: {exc}."
             ) from exc
@@ -180,7 +180,7 @@ class UnrealGame:
             return False
         try:
             return file.archive.list_version > 0
-        except ValueError:
+        except (OSError, ValueError):
             return False
 
     def retexted(
@@ -263,7 +263,7 @@ def _parsed(file: _File) -> Locres:
 
 
 def _unit(place: str, namespace: str, key: str, source: str, ref: dict[str, str]) -> TextUnit:
-    escaped = namespace.replace(",", "\\,")
+    escaped = namespace.replace("\\", "\\\\").replace(",", "\\,")
     return TextUnit(
         id=f"{place}:{escaped},{key}",
         source=source,
@@ -394,7 +394,7 @@ class UnrealAdapter(EngineAdapter):
             token.raise_if_cancelled()
             try:
                 assets[name] = game.retexted(name, targets).data
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
                 raise InvalidProject(f"{name}: {exc}; extract the text again.") from exc
         for unit in units:
             if not unit.target or unit.kind == "image" or "form" in unit.engine_ref:
@@ -428,11 +428,17 @@ class UnrealAdapter(EngineAdapter):
             for culture, file in cultures.items()
             if _parsed(file).texts
         }
-        return [
+        free = [
             f"{game.project}/Content/Localization/Game/{_CULTURES.get(tag, tag)}/Game.locres"
             for tag in dict.fromkeys((self.target_lang, self.source_lang, "en"))
             if tag != "und" and tag not in taken
         ]
+        if not free:
+            raise InvalidProject(
+                "The game holds another translation in every language it may start in, so there "
+                "is no place for this one."
+            )
+        return free
 
 
 class _StoredTexts:

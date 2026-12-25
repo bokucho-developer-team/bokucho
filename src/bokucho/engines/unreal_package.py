@@ -71,15 +71,16 @@ def rewritten(data: bytes, edits: Iterable[Edit]) -> bytes:
     body = [data[:header]]
     at = moved = header
     for export in objects:
+        size = export.end - export.start
         while waiting and waiting[-1].end <= export.end:
             edit = waiting.pop()
             if edit.start < at:
                 raise ValueError("two edits of a package overlap")
             body += [data[at : edit.start], edit.data]
             at = edit.end
+            size += len(edit.data) - (edit.end - edit.start)
         body.append(data[at : export.end])
         at = export.end
-        size = sum(map(len, body)) - moved
         struct.pack_into("<QQ", out, export.entry, moved - header, size)
         moved += size
     if waiting:

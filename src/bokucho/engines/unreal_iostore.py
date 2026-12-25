@@ -51,7 +51,7 @@ class _List:
         reader.take(8)
         count = reader.u32()
         identities = reader.take(8 * count)
-        self._places = {identities[8 * at :][:8]: at for at in range(count)}
+        self._places = {identities[8 * at : 8 * at + 8]: at for at in range(count)}
         self._entries = reader.take(reader.u32())
 
     def needs(self, identity: bytes) -> tuple[bytes, bytes]:
@@ -95,6 +95,8 @@ class _Table:
             _, version, header, chunks, blocks, block_entry, methods, method_name,
             self.block_size, directory, _, _, _, flags, seeds, partition, unhashed,
         ) = _HEADER.unpack_from(data)
+        if not self.block_size:
+            raise ValueError("the container's blocks have no size")
         self.version = version
         self.encrypted = bool(flags & _ENCRYPTED)
         # Before version 3 the data is one file.
@@ -176,7 +178,7 @@ class Container:
             directory = decrypt(directory, key)
         try:
             self._files = _files(Reader(directory)) if directory else {}
-        except IndexError as exc:
+        except LookupError as exc:
             raise ValueError("the container's directory is damaged") from exc
         self.removed: frozenset[str] = frozenset()
 
@@ -200,7 +202,7 @@ class Container:
 
     def package(self, name: str, data: bytes) -> Package:
         """The package that the file ``name`` holds, with ``data`` for its own."""
-        identity = self._table.ids[12 * self._files[name] :][:8]
+        identity = Reader(self._table.ids, 12 * self._files[name]).take(8)
         return Package(identity, data, self._list.needs(identity))
 
     def packages(self) -> list[Package]:
@@ -221,17 +223,20 @@ class Container:
 
     def _chunk(self, number: int) -> bytes:
         table = self._table
-        place = table.places[10 * number :][:10]
+        place = Reader(table.places, 10 * number).take(10)
         offset, size = int.from_bytes(place[:5], "big"), int.from_bytes(place[5:], "big")
-        first = offset // table.block_size
+        first, skipped = divmod(offset, table.block_size)
         last = -(-(offset + size) // table.block_size)
-        return b"".join(self._block(number) for number in range(first, last))[:size]
+        blocks = b"".join(self._block(number) for number in range(first, last))
+        return Reader(blocks, skipped).take(size)
 
     def _block(self, number: int) -> bytes:
         table = self._table
-        entry = table.blocks[table.block_entry * number :][:12]
+        entry = Reader(table.blocks, table.block_entry * number).take(12)
         offset, stored = int.from_bytes(entry[:5], "little"), int.from_bytes(entry[5:8], "little")
         size, method = int.from_bytes(entry[8:11], "little"), entry[11]
+        if method > len(table.methods):
+            raise ValueError(f"compression method {method} is not named")
         part, offset = divmod(offset, table.partition)
         suffix = f"_s{part}.ucas" if part else ".ucas"
         with self.path.with_name(self.path.stem + suffix).open("rb") as stream:
@@ -239,20 +244,23 @@ class Container:
             data = stream.read(aligned(stored) if table.encrypted else stored)
         if table.encrypted:
             data = decrypt(data, self.key)[:stored]
+        if len(data) < stored:
+            raise ValueError("the container's data is cut short")
         return decompress(table.methods[method - 1], data, size) if method else data
 
 
 def _files(reader: Reader) -> dict[str, int]:
-    """Each file of a container's directory, with its number in the table."""
+    """Each file of a container's directory, with its number in the table; a ``LookupError``
+    when a link leads nowhere, or back to where one led before."""
     mount = reader.string()
-    folders = [struct.unpack("<4I", reader.take(16)) for _ in range(reader.u32())]
-    entries = [struct.unpack("<3I", reader.take(12)) for _ in range(reader.u32())]
+    folders = {at: struct.unpack("<4I", reader.take(16)) for at in range(reader.u32())}
+    entries = {at: struct.unpack("<3I", reader.take(12)) for at in range(reader.u32())}
     strings = [reader.string() for _ in range(reader.u32())]
     files = {}
     pending = [(0, mount)] if folders else []
     while pending:
         number, path = pending.pop()
-        name, child, sibling, entry = folders[number]
+        name, child, sibling, entry = folders.pop(number)
         if sibling != _NONE:
             pending.append((sibling, path))
         if name != _NONE:
@@ -260,7 +268,7 @@ def _files(reader: Reader) -> dict[str, int]:
         if child != _NONE:
             pending.append((child, path))
         while entry != _NONE:
-            name, following, place = entries[entry]
+            name, following, place = entries.pop(entry)
             files[f"{path}{strings[name]}".removeprefix(MOUNT)] = place
             entry = following
     return files

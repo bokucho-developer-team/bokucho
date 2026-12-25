@@ -34,7 +34,7 @@ dependencies = [
 livemaker = ["pylivemaker>=1.2"]
 rpgmaker = ["rubymarshal>=1.2.10"]
 unity = ["UnityPy>=1.25", "TypeTreeGeneratorAPI>=0.0.10"]
-unreal = ["cryptography>=46", "pyooz>=0.0.8"]
+unreal = ["cryptography>=46", "fonttools>=4.0", "pyooz>=0.0.8"]
 claude = ["anthropic>=0.40"]
 local = ["openai>=1.40"]
 # If the C++ wheel is unavailable for your Python, use opencc-python-reimplemented.

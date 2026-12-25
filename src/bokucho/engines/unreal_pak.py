@@ -163,6 +163,12 @@ class Pak:
         entry = self._found(name)
         if entry.encrypted and self.key is None:
             raise ValueError("the file is encrypted and no key opens it")
+        data = self._unpacked(entry)
+        if len(data) != entry.size:
+            raise ValueError("the file is not as long as its archive says")
+        return data
+
+    def _unpacked(self, entry: Entry) -> bytes:
         with self.path.open("rb") as stream:
             if not entry.method:
                 stream.seek(entry.offset + entry.header)
