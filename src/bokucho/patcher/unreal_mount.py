@@ -279,7 +279,7 @@ def install_unreal(folder: Path, patch: Patch, log: Log | None = None) -> None:
         backup.mkdir(exist_ok=True)
         for name, content in ({_STATE: json.dumps(record).encode()} | files).items():
             _target(folder, name)
-            _rewrite(folder / name, content, new=True)
+            _rewrite(folder / name, content, new=True, unique=True)
             created.append(folder / name)
     except BaseException as error:
         try:
@@ -314,7 +314,8 @@ def restore_unreal(folder: Path) -> list[str]:
             else:
                 path.unlink(missing_ok=True)
         if left:
-            _rewrite(folder / _STATE, json.dumps(record | {"files": left}).encode())
+            remaining = json.dumps(record | {"files": left}).encode()
+            _rewrite(folder / _STATE, remaining, unique=True)
             return list(left)
         backup = _target(folder, BACKUP)
         (backup / "state.json").unlink()

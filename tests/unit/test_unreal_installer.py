@@ -187,50 +187,47 @@ def test_a_release_with_nothing_translated_is_refused(project) -> None:
         _built(project)
 
 
+@pytest.mark.parametrize("made", [False, True])
 @pytest.mark.parametrize("stop", [1, 2, 3, 4])
-def test_a_patch_stopped_before_it_lists_a_file_is_recovered(game, stored, stop) -> None:
+def test_a_patch_stopped_as_it_makes_a_file_is_recovered(game, stored, stop, made) -> None:
+    """Stopped once its ``stop``-th scratch file is listed, or is then made too."""
     executable = str(_built(stored))
-    before = _snapshot(game)
     stopping = (
         "import itertools, os, sys\n"
         "from bokucho.patcher import core\n"
         "from bokucho.patcher.__main__ import main\n"
-        "made, journal = itertools.count(1), core._journal\n"
+        "count, journal = itertools.count(1), core._journal\n"
         "def stop(path, own):\n"
-        f"    if own is not None and next(made) == {stop}: os._exit(9)\n"
-        "    journal(path, own)\n"
+        f"    last = (own is not None) == {made} and next(count) == {stop}\n"
+        "    if not (last and own): journal(path, own)\n"
+        "    if last: os._exit(9)\n"
         "core._journal = stop\n"
         "main(sys.argv[1:])\n"
     )
     command = [sys.executable, "-c", stopping, executable, "--apply", str(game)]
+    before = _snapshot(game)
     assert subprocess.run(command, capture_output=True, timeout=60).returncode == 9
-    assert len(list(game.rglob("*.bokucho-tmp"))) == 1
+    assert len(list(game.rglob("*.bokucho-tmp"))) == made
+    # What another program puts beside the patch meanwhile is not the patcher's.
+    other = Path(f"{PATCH}.bokucho-tmp")
+    (game / other).write_bytes(b"")
+    expected = before | {other: b""}
     # Before the record is in place there is nothing to restore.
     assert main([executable, "--restore", str(game)]) == (1 if stop == 1 else 0)
-    assert _snapshot(game) == before or stop == 1
+    assert _snapshot(game) == expected
     assert main([executable, "--apply", str(game)]) == 0
     assert main([executable, "--restore", str(game)]) == 0
-    assert _snapshot(game) == before
+    assert _snapshot(game) == expected
     assert not (game / ".bokucho-backup").exists()
 
 
 @pytest.mark.parametrize("data", [b"", b"someone's"])
-def test_a_file_at_a_scratch_name_that_no_patcher_made_is_kept(game, stored, data) -> None:
-    executable = str(_built(stored))
+def test_a_file_in_the_backup_folder_that_no_patcher_made_is_kept(game, stored, data) -> None:
     kept = game / ".bokucho-backup" / "state.json.bokucho-tmp"
     kept.parent.mkdir()
     kept.write_bytes(data)
-    assert main([executable, "--apply", str(game)]) == 1
+    assert main([str(_built(stored)), "--apply", str(game)]) == 1
     assert kept.read_bytes() == data
-    shutil.rmtree(kept.parent)
-
-    assert main([executable, "--apply", str(game)]) == 0
-    beside = game / f"{PATCH}.bokucho-tmp"
-    beside.write_bytes(data)
-    assert main([executable, "--restore", str(game)]) == 0
-    assert beside.read_bytes() == data
-    assert main([executable, "--apply", str(game)]) == 1
-    assert beside.read_bytes() == data
 
 
 def _font(

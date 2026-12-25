@@ -8,8 +8,8 @@ import io
 import json
 import locale
 import os
+import secrets
 import shutil
-import stat
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
@@ -544,7 +544,7 @@ _HELD: ContextVar[tuple[Path, int] | None] = ContextVar("_HELD", default=None)
 
 def _journal(path: Path, own: os.stat_result | None) -> None:
     """List ``path``, the file :func:`_write_new` or :func:`_stage` just made, in the lock file;
-    without ``own``, the file about to be made there.
+    without ``own``, a file about to be made by a name no other program uses.
 
     Listed before anything is written to it: a patcher stopped partway leaves what it was
     writing, and the next one takes away what is listed, while it is still the very file
@@ -566,28 +566,6 @@ def _write_all(handle: int, data: bytes) -> None:
         data = data[os.write(handle, data) :]
 
 
-def _listed(lock: int) -> dict[str, tuple]:
-    """The device and inode of each file the lock file lists, by name: the last line counts."""
-    os.lseek(lock, 0, os.SEEK_SET)
-    text = b"".join(iter(lambda: os.read(lock, 1 << 20), b""))  # every line, however many
-    listed = {}
-    for line in text[len(_LOCK_MARK) :].splitlines():
-        try:
-            name, device, inode = json.loads(line)
-        except (ValueError, TypeError, RecursionError):  # not a line a patcher wrote
-            continue
-        if isinstance(name, str) and name.endswith(_SCRATCH) and _inside(name):
-            listed[name] = (device, inode)
-    return listed
-
-
-def _is_listed(found: os.stat_result, own: tuple) -> bool:
-    """Whether ``found`` is the file listed as ``own``; one stopped as it was made is empty."""
-    if own == (None, None):
-        return stat.S_ISREG(found.st_mode) and not found.st_size
-    return (found.st_dev, found.st_ino) == own
-
-
 def _settle(folder: Path, lock: int) -> list[str]:
     """Take away each file the lock file lists that is still the file listed.
 
@@ -595,8 +573,16 @@ def _settle(folder: Path, lock: int) -> list[str]:
     is never rewritten, so a write cut short cannot lose a line. Any other line names what
     is gone, or no longer the file listed, or what no patcher made: it goes unheeded.
     """
+    os.lseek(lock, 0, os.SEEK_SET)
+    listed = b"".join(iter(lambda: os.read(lock, 1 << 20), b""))  # every line, however many
     left = []
-    for name, own in _listed(lock).items():
+    for line in listed[len(_LOCK_MARK) :].splitlines():
+        try:
+            name, device, inode = json.loads(line)
+        except (ValueError, TypeError, RecursionError):  # not a line a patcher wrote
+            continue
+        if not (isinstance(name, str) and name.endswith(_SCRATCH) and _inside(name)):
+            continue
         path = folder / name
         try:
             found = None if link_on_the_way(folder, path) else os.lstat(path)
@@ -607,7 +593,11 @@ def _settle(folder: Path, lock: int) -> list[str]:
                 continue
             left.append(name)  # not known to be gone, nor to be another file: it stays listed
             continue
-        if found is None or not _is_listed(found, own):
+        # One listed before it was made goes by its name alone.
+        listed_first = device is None and inode is None
+        if found is None or not (
+            listed_first or (found.st_dev, found.st_ino) == (device, inode)
+        ):
             continue
         try:
             path.unlink()
@@ -813,13 +803,19 @@ def _with_title(line: bytes, value: bytes) -> bytes:
     return body.partition(b"=")[0] + b"=" + value + line[len(body) :]
 
 
-def _rewrite(path: Path, data: bytes, *, new: bool = False) -> os.stat_result:
+def _rewrite(
+    path: Path, data: bytes, *, new: bool = False, unique: bool = False
+) -> os.stat_result:
     """Put ``data`` at ``path`` whole, or leave ``path`` as it was; the file put there.
 
     ``new``, it goes in only while nothing is at ``path``, or at a name the system reads as
-    ``path``: a file put there since stays, and the install stops naming it.
+    ``path``: a file put there since stays, and the install stops naming it. ``unique``, the
+    scratch file has a random name, listed first: stopped anywhere, it is known by that name.
     """
     temporary = _temporary_path(path)
+    if unique:
+        temporary = _temporary_path(path.with_name(f"{path.name}.{secrets.token_hex(8)}"))
+        _journal(temporary, None)
     # Making the file follows a link, even one to a file not there yet. A link, like a
     # file, at the scratch name is not Bokucho's to take away: it stays, in the way.
     if temporary.is_symlink() or temporary.is_junction():
@@ -844,14 +840,11 @@ def _rewrite(path: Path, data: bytes, *, new: bool = False) -> os.stat_result:
 
 
 def _write_new(path: Path, data: bytes) -> os.stat_result:
-    """Make ``path``, listed in the lock file, and write ``data`` through the handle made.
+    """Make ``path``, list it in the lock file, and write ``data`` through the handle made.
 
     Written through that handle, the bytes go to the file made, whatever is put at its name
     meanwhile. Should the write stop, that file goes again.
     """
-    if os.path.lexists(path):  # another's, so never listed as about to be made
-        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(path))
-    _journal(path, None)
     with path.open("xb") as out:
         own = os.fstat(out.fileno())
         try:
