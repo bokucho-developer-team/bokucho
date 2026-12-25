@@ -10,6 +10,7 @@ import locale
 import os
 import secrets
 import shutil
+import stat
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
@@ -566,6 +567,29 @@ def _write_all(handle: int, data: bytes) -> None:
         data = data[os.write(handle, data) :]
 
 
+def _listed(lock: int) -> dict[str, tuple]:
+    """The device and inode of each file the lock file lists, by name: the last line counts."""
+    os.lseek(lock, 0, os.SEEK_SET)
+    text = b"".join(iter(lambda: os.read(lock, 1 << 20), b""))  # every line, however many
+    listed = {}
+    for line in text[len(_LOCK_MARK) :].splitlines():
+        try:
+            name, device, inode = json.loads(line)
+        except (ValueError, TypeError, RecursionError):  # not a line a patcher wrote
+            continue
+        if isinstance(name, str) and name.endswith(_SCRATCH) and _inside(name):
+            listed[name] = (device, inode)
+    return listed
+
+
+def _is_listed(found: os.stat_result, own: tuple) -> bool:
+    """Whether ``found`` is the file listed as ``own``. A patcher stopped before it could tell
+    which file it made has written nothing to it."""
+    if own == (None, None):
+        return stat.S_ISREG(found.st_mode) and not found.st_size
+    return (found.st_dev, found.st_ino) == own
+
+
 def _settle(folder: Path, lock: int) -> list[str]:
     """Take away each file the lock file lists that is still the file listed.
 
@@ -573,16 +597,8 @@ def _settle(folder: Path, lock: int) -> list[str]:
     is never rewritten, so a write cut short cannot lose a line. Any other line names what
     is gone, or no longer the file listed, or what no patcher made: it goes unheeded.
     """
-    os.lseek(lock, 0, os.SEEK_SET)
-    listed = b"".join(iter(lambda: os.read(lock, 1 << 20), b""))  # every line, however many
     left = []
-    for line in listed[len(_LOCK_MARK) :].splitlines():
-        try:
-            name, device, inode = json.loads(line)
-        except (ValueError, TypeError, RecursionError):  # not a line a patcher wrote
-            continue
-        if not (isinstance(name, str) and name.endswith(_SCRATCH) and _inside(name)):
-            continue
+    for name, own in _listed(lock).items():
         path = folder / name
         try:
             found = None if link_on_the_way(folder, path) else os.lstat(path)
@@ -593,11 +609,7 @@ def _settle(folder: Path, lock: int) -> list[str]:
                 continue
             left.append(name)  # not known to be gone, nor to be another file: it stays listed
             continue
-        # One listed before it was made goes by its name alone.
-        listed_first = device is None and inode is None
-        if found is None or not (
-            listed_first or (found.st_dev, found.st_ino) == (device, inode)
-        ):
+        if found is None or not _is_listed(found, own):
             continue
         try:
             path.unlink()
