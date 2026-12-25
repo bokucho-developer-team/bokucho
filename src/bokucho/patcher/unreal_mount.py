@@ -27,6 +27,7 @@ from bokucho.patcher.core import (
     State,
     _refusal,
     _rewrite,
+    clear_unlisted,
     link_on_the_way,
     sha256_of,
 )
@@ -264,6 +265,7 @@ def install_unreal(folder: Path, patch: Patch, log: Log | None = None) -> None:
     # The engine mounts a container only beside its .pak, so the .pak goes in last.
     files = dict(sorted(completed.items(), key=lambda file: file[0].endswith(".pak")))
     backup = _target(folder, BACKUP)
+    clear_unlisted(_target(folder, _STATE))
     # A patcher stopped before it wrote its record leaves an empty folder.
     if backup.exists() and (not backup.is_dir() or any(backup.iterdir())):
         raise PatchError(".bokucho-backup 已存在，請先還原或移到別處。")
@@ -306,6 +308,8 @@ def restore_unreal(folder: Path) -> list[str]:
         record = _record(folder)
         if record is None:
             raise PatchError("找不到有效的 .bokucho-backup 還原備份。")
+        for name in (_STATE, *record["files"]):
+            clear_unlisted(_target(folder, name))
         left = {}
         for name, digest in reversed(record["files"].items()):
             path = _target(folder, name)

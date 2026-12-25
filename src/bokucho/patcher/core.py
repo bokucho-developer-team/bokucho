@@ -9,6 +9,7 @@ import json
 import locale
 import os
 import shutil
+import stat
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
@@ -842,6 +843,19 @@ def _write_new(path: Path, data: bytes) -> os.stat_result:
             _remove_own(path, own)
             raise
     return own
+
+
+def clear_unlisted(path: Path) -> None:
+    """Take away the scratch file of ``path`` while it is empty.
+
+    A patcher stopped before it listed the file it made leaves it so. One with anything in
+    it is not known to be Bokucho's: it stays.
+    """
+    temporary = _temporary_path(path)
+    with suppress(FileNotFoundError):
+        found = os.lstat(temporary)
+        if stat.S_ISREG(found.st_mode) and not found.st_size:
+            temporary.unlink()
 
 
 def _is_own(path: Path, own: os.stat_result) -> bool:

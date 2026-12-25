@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
@@ -183,6 +185,39 @@ def test_a_release_with_nothing_translated_is_refused(project) -> None:
     project.save_string_file(string_file, "Game.json")
     with pytest.raises(InvalidProject, match="Nothing is translated"):
         _built(project)
+
+
+@pytest.mark.parametrize("stop", [1, 2, 3, 4])
+def test_a_patch_stopped_before_it_lists_a_file_is_recovered(game, stored, stop) -> None:
+    executable = str(_built(stored))
+    before = _snapshot(game)
+    stopping = (
+        "import itertools, os, sys\n"
+        "from bokucho.patcher import core\n"
+        "from bokucho.patcher.__main__ import main\n"
+        "made = itertools.count(1)\n"
+        f"core._journal = lambda *_: next(made) == {stop} and os._exit(9)\n"
+        "main(sys.argv[1:])\n"
+    )
+    command = [sys.executable, "-c", stopping, executable, "--apply", str(game)]
+    assert subprocess.run(command, capture_output=True, timeout=60).returncode == 9
+    assert len(list(game.rglob("*.bokucho-tmp"))) == 1
+    # Before the record is in place there is nothing to restore.
+    assert main([executable, "--restore", str(game)]) == (1 if stop == 1 else 0)
+    assert _snapshot(game) == before or stop == 1
+    assert main([executable, "--apply", str(game)]) == 0
+    assert main([executable, "--restore", str(game)]) == 0
+    assert _snapshot(game) == before
+    assert not (game / ".bokucho-backup").exists()
+
+
+def test_a_file_with_something_in_it_at_a_scratch_name_is_kept(game, stored) -> None:
+    executable = str(_built(stored))
+    kept = game / ".bokucho-backup" / "state.json.bokucho-tmp"
+    kept.parent.mkdir()
+    kept.write_bytes(b"someone's")
+    assert main([executable, "--apply", str(game)]) == 1
+    assert kept.read_bytes() == b"someone's"
 
 
 def _font(
