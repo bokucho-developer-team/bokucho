@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import os
 import sys
 from pathlib import Path
+from types import ModuleType
 
 PATCHER = Path(__file__).resolve().parents[2] / "src" / "bokucho" / "patcher"
 
@@ -51,12 +53,29 @@ def test_the_patcher_imports_only_its_runtime_compiler_and_compression() -> None
                 ), f"{path.name} imports {name}"
 
 
-def test_the_patcher_is_frozen_without_the_language_detector(tmp_path: Path) -> None:
+def _build_script() -> ModuleType:
     path = PATCHER.parents[2] / "tools" / "build.py"
     spec = importlib.util.spec_from_file_location("bokucho_build_script", path)
     assert spec is not None and spec.loader is not None
     build = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build)
+    return build
+
+
+def test_a_patch_carries_the_license_of_what_it_is_made_of() -> None:
+    from bokucho.patcher.window import LICENSE_FILES, license_text
+
+    arguments = _build_script().patcher_arguments()
+    for name in LICENSE_FILES:
+        source = PATCHER.parents[2] / name
+        assert f"--add-data={source}{os.pathsep}bokucho/patcher" in arguments
+    text = license_text()
+    assert "GNU GENERAL PUBLIC LICENSE\nVersion 3" in text
+    assert "https://pypi.org/project/pyooz/" in text
+
+
+def test_the_patcher_is_frozen_without_the_language_detector(tmp_path: Path) -> None:
+    build = _build_script()
     assert "--exclude-module=lingua" in build.patcher_arguments()
     gui = build.pyinstaller_arguments(tmp_path / "stub.exe", tmp_path / "winmm.dll")
     assert "--exclude-module=lingua" not in gui

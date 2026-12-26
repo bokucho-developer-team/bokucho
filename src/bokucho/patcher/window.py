@@ -23,6 +23,15 @@ from bokucho.patcher.core import (
 from bokucho.patcher.payload import Patch
 
 SOURCE_URL = "https://github.com/bokucho-developer-team/bokucho"
+LICENSE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
+
+
+def license_text() -> str:
+    """The GPL and the third-party notices: beside this module once frozen, else at the root."""
+    folder = Path(__file__).resolve().parent
+    if not (folder / LICENSE_FILES[0]).is_file():
+        folder = folder.parents[2]
+    return "\n\n".join((folder / name).read_text(encoding="utf-8") for name in LICENSE_FILES)
 
 
 def show_error(message: str) -> None:
@@ -101,10 +110,22 @@ class _PatcherWindow:
             ),
         )
         self.close_button = ttk.Button(buttons, text="關閉", command=self.root.destroy)
+        ttk.Button(buttons, text="授權條文", command=self._show_license).grid(row=0, column=0)
         for column, button in enumerate(
-            (self.apply_button, self.restore_button, self.close_button)
+            (self.apply_button, self.restore_button, self.close_button), start=1
         ):
             button.grid(row=0, column=column, padx=(8, 0))
+
+    def _show_license(self) -> None:
+        window = tk.Toplevel(self.root)
+        window.title("授權條文")
+        text = tk.Text(window, width=92, height=32, wrap="word")
+        scroll = ttk.Scrollbar(window, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+        text.insert("1.0", license_text())
+        text.configure(state="disabled")
 
     def _write_log(self, message: str) -> None:
         self.log_box.configure(state="normal")
