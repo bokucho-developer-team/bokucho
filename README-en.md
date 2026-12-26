@@ -38,6 +38,8 @@ It supports **KiriKiri / KAG**, **LiveMaker / LiveNovel**, **Pixel Game Maker MV
 
 The patch is named `<project>-<source language>2<target language>-patcher.exe`, for example `MyGame-ja2zh-tw-patcher.exe`. Players put it in the game folder and run it. A Unity patch needs a network connection when it is applied: it downloads the BepInEx and XUnity.AutoTranslator that fit the game's Unity version.
 
+Bokucho finds the key of an encrypted Unreal Engine game in the game's program; when it does not, set `aes_key = "0x..."` (64 hexadecimal digits) under `[engine]` in `project.toml`. A patch does not carry that key, so when the fonts or assets are encrypted too, it neither adds the characters the fonts lack nor translates text written into assets, and a patch whose translations are all in assets cannot be applied.
+
 ## Quick start
 
 ### 1. Start
