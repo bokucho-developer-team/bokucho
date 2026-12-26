@@ -38,10 +38,6 @@ It supports **KiriKiri / KAG**, **LiveMaker / LiveNovel**, **Pixel Game Maker MV
 
 The patch is named `<project>-<source language>2<target language>-patcher.exe`, for example `MyGame-ja2zh-tw-patcher.exe`. Players put it in the game folder and run it. A Unity patch needs a network connection when it is applied: it downloads the BepInEx and XUnity.AutoTranslator that fit the game's Unity version.
 
-An Unreal Engine patch only adds an archive whose name ends in `_P` to `Content/Paks`, for example `MyGame-Windows_0_P.pak`, with a `.utoc` / `.ucas` of the same name for a game that uses IoStore. Characters the game's fonts lack are added on the player's computer to copies of the player's own game fonts, inside that archive. Text stored directly in assets is changed the same way, in copies of the player's own assets, inside that `.utoc` / `.ucas`; the patch holds none of the game's assets. Strings in the program and plain strings in Blueprint code are not extracted; localizable text in Blueprint code is, when the game has no `.locres` in the source language. Some strings are names the game compares; if a feature breaks once one is translated, clear that translation. The engine puts it above the game's own archives, and no game file changes. The translation takes the place of the source language, so the game has to be set to that language. The key of an encrypted game is found in the game's program; when it is not, set `aes_key = "0x..."` (64 hexadecimal digits) under `[engine]` in `project.toml`; a patch does not carry that key, so such a game's fonts are not filled, nor its assets changed, when they are encrypted too. A game whose archives carry the developer's signature (`.sig`) can be extracted and translated, not patched, and LZ4-compressed archives cannot be read yet.
-
-Godot cannot be translated yet, nor KiriKiri games with encrypted archives (scripts the engine scrambles itself are translated).
-
 ## Quick start
 
 ### 1. Start
