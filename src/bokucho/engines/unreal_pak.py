@@ -160,22 +160,27 @@ class Pak:
         found = self._entries[name]
         return found if isinstance(found, Entry) else self._packed_entry(found)
 
-    def read(self, name: str) -> bytes:
+    def read(self, name: str, most: int | None = None) -> bytes:
+        """The file ``name``, or its first ``most`` bytes."""
         entry = self._found(name)
         if entry.encrypted and self.key is None:
             raise ValueError("the file is encrypted and no key opens it")
-        data = self._unpacked(entry)
-        if len(data) != entry.size:
+        size = entry.size if most is None else min(most, entry.size)
+        data = self._unpacked(entry, size)
+        if len(data) < size or most is None and len(data) != size:
             raise ValueError("the file is not as long as its archive says")
-        return data
+        return data[:size]
 
-    def _unpacked(self, entry: Entry) -> bytes:
+    def _unpacked(self, entry: Entry, most: int) -> bytes:
+        """At least the first ``most`` bytes of a file, when it has them."""
         with self.path.open("rb") as stream:
             if not entry.method:
-                return self._stored(stream, entry, entry.header, entry.size)
+                return self._stored(stream, entry, entry.header, most)
             pieces = []
             left = entry.size
             for start, end in entry.blocks:
+                if entry.size - left >= most:
+                    break
                 stored = self._stored(stream, entry, start, end - start)
                 size = min(left, entry.block_size)
                 pieces.append(decompress(entry.method, stored, size))

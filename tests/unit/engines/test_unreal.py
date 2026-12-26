@@ -70,6 +70,15 @@ def test_a_container_gives_back_its_files(tmp_path, key) -> None:
     assert {name: opened.read(name) for name in opened.names()} == files
 
 
+def test_a_pak_gives_the_start_of_a_file(tmp_path) -> None:
+    data = bytes(range(256)) * 700
+    like = _open(tmp_path, hashed_pak({"a": data}))
+    assert like.read("a", 70_000) == data[:70_000]
+    assert like.read("a", 1 << 20) == data
+    plain = _open(tmp_path, packed_pak({"a": data}, like.footer))
+    assert plain.read("a", 9) == data[:9]
+
+
 def test_a_pak_whose_file_ends_too_early_is_refused(tmp_path) -> None:
     pak = _open(tmp_path, hashed_pak({"a": bytes(range(256)) * 700}))
     entry = pak._found("a")
