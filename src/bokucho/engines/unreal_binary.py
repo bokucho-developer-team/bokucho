@@ -30,7 +30,7 @@ class Reader:
 
     def take(self, size: int) -> bytes:
         end = self.at + size
-        if size < 0 or end > len(self.data):
+        if not 0 <= self.at <= end <= len(self.data):
             raise ValueError("the data ends too early")
         piece = self.data[self.at : end]
         self.at = end

@@ -203,8 +203,8 @@ class UnrealGame:
         return start + objects.archive.read(objects.name) if objects else start
 
     def may_store_text(self, file: _File) -> bool:
-        """Whether the package ``file`` has fields of text, told from its header where that
-        spares reading the rest."""
+        """Whether the package ``file`` has fields of text, or code that may spell one out,
+        told from its header where that spares reading the rest."""
         if isinstance(file.archive, Container):
             return True
         try:

@@ -91,8 +91,9 @@ def header_size(data: bytes) -> int:
 
 
 def may_store_text(header: bytes) -> bool:
-    """Whether a package that starts with ``header`` has fields of text."""
-    return any(f"{kind}\0".encode() in header for kind in (_STRING, _TEXT))
+    """Whether a package that starts with ``header`` has fields of text, or code that may
+    spell one out."""
+    return any(f"{kind}\0".encode() in header for kind in (_STRING, _TEXT, "\0Function"))
 
 
 def _package(data: bytes) -> _Package:
@@ -208,6 +209,18 @@ class _Fields:
                 self._fields(export.end, ())
         except ValueError:  # an object that does not start with its fields
             return
+
+    def after(self, export: _Export) -> int:
+        """Where the data after an object's fields starts; the object's own start when it
+        does not start with fields."""
+        reader = self._reader
+        reader.at = export.start
+        try:
+            while self._name() != "None":
+                *_, reader.at = self._head()
+        except ValueError:
+            return export.start
+        return reader.at if reader.at <= export.end else export.start
 
     def _name(self) -> str:
         index, _ = self._reader.i32(), self._reader.i32()
@@ -356,9 +369,13 @@ def _growth(edit: Edit) -> int:
 
 
 def _offsets(data: bytes, package: _Package) -> Iterator[int]:
-    """Where an object says at which byte of the package the data after it starts."""
+    """Where an object says at which byte of the package the data after it starts: never
+    among its fields, nor in the rows of a data table."""
+    fields = _Fields(data, package.names)
     for export in package.exports:
-        for match in _MAYBE_OFFSET.finditer(data, export.start + 12, export.end):
+        if export.class_path in _DATA_TABLES:
+            continue
+        for match in _MAYBE_OFFSET.finditer(data, fields.after(export) + 12, export.end):
             at = match.start()
             if struct.unpack_from("<q", data, at)[0] == at + 8:
                 count, size = struct.unpack_from("<2i", data, at - 8)
