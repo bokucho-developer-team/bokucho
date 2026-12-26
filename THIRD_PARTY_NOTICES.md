@@ -15,6 +15,8 @@ Bokucho source repository.
 | rubymarshal | RPG Maker VX Ace .rvdata2 reading and writing | WTFPL |
 | UnityPy | Unity asset reading | MIT |
 | TypeTreeGeneratorAPI (with its bundled Capstone) | Unity MonoBehaviour type trees from the game's assemblies | MIT (Capstone: BSD-3-Clause, its LLVM-derived parts under the LLVM license) |
+| pyooz (with the ooz decompressor) | Reading Oodle-compressed Unreal Engine archives | GPL-3.0-or-later |
+| cryptography (with OpenSSL), through cffi | Reading AES-encrypted Unreal Engine archives | Apache-2.0 or BSD-3-Clause (cryptography), Apache-2.0 (OpenSSL), MIT-0 (cffi) |
 | Anthropic Python SDK | Claude provider client | MIT |
 | OpenAI Python SDK | OpenAI-compatible provider client | Apache-2.0 |
 | OpenCC | Chinese localization transforms | Apache-2.0 |
@@ -62,6 +64,8 @@ Upstream project and source information:
 - Noto Sans TC: <https://github.com/notofonts/noto-cjk/tree/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans>
 - pylivemaker: <https://github.com/pmrowla/pylivemaker>
 - rubymarshal: <https://github.com/d9pouces/RubyMarshal>
+- pyooz: <https://pypi.org/project/pyooz/>; ooz: <https://github.com/powzix/ooz>
+- cryptography: <https://github.com/pyca/cryptography>
 - Anthropic SDK: <https://github.com/anthropics/anthropic-sdk-python>
 - OpenAI SDK: <https://github.com/openai/openai-python>
 - OpenCC: <https://github.com/BYVoid/OpenCC>

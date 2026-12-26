@@ -34,6 +34,7 @@ dependencies = [
 livemaker = ["pylivemaker>=1.2"]
 rpgmaker = ["rubymarshal>=1.2.10"]
 unity = ["UnityPy>=1.25", "TypeTreeGeneratorAPI>=0.0.10"]
+unreal = ["cryptography>=46", "fonttools>=4.0", "pyooz>=0.0.8"]
 claude = ["anthropic>=0.40"]
 local = ["openai>=1.40"]
 # If the C++ wheel is unavailable for your Python, use opencc-python-reimplemented.
@@ -59,7 +60,7 @@ web = [
 # fetches them into a runtime of their own.
 build = [
     "pyinstaller>=6,<7",
-    "bokucho[web,livemaker,rpgmaker,unity,claude,local,opencc]",
+    "bokucho[web,livemaker,rpgmaker,unity,unreal,claude,local,opencc]",
     "fonttools>=4.0",
     # Imported by the app itself; pylivemaker only happens to bring them along.
     "pillow>=12",
@@ -78,6 +79,8 @@ dev = [
     "opencc>=1.1",
     "fonttools>=4.0",
     "rubymarshal>=1.2.10",
+    "cryptography>=46",
+    "pyooz>=0.0.8",
 ]
 
 [project.scripts]

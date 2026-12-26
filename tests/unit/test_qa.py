@@ -170,6 +170,18 @@ def test_kirikiri_backslash_markup_is_kept():
     assert format_issues(r"うん\nそう", r"嗯\n對", engine="kirikiri") == []
 
 
+def test_format_flags_lost_unreal_arguments_and_styles():
+    source = "<Bold>{Count}個</>の鍵"
+    assert format_issues(source, "鑰匙 {Count} 把", engine="unreal")
+    assert format_issues(source, "<Bold>幾把</>鑰匙", engine="unreal")
+    assert format_issues(source, "<Bold>{Count} 把</>鑰匙", engine="unreal") == []
+
+
+def test_a_brace_unreal_shows_as_it_is_starts_no_argument():
+    assert format_issues("`{準備`}完了", "`{就緒`}完成", engine="unreal") == []
+    assert format_issues("``{Count}個", "``個", engine="unreal")
+
+
 def test_format_tokens_are_noop_for_other_engines():
     assert format_issues("おはよう%name%", "早安%name%") == []
 

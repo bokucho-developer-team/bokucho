@@ -1,14 +1,17 @@
 """Publish translations through an engine's own loader: RPG Maker MV/MZ's plugins, Ren'Py's tl,
-and BepInEx with XUnity.AutoTranslator for Unity."""
+BepInEx with XUnity.AutoTranslator for Unity, and Unreal Engine's ``_P`` archives."""
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
+from collections import Counter
 from hashlib import sha256
+from itertools import count
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from bokucho.application.errors import InvalidProject
 from bokucho.application.projects import injectable_units, resolve_game_path
@@ -25,6 +28,12 @@ from bokucho.engines.rpgmaker_plugins import PLUGIN_TEXT, plugin_script
 from bokucho.model import TextUnit
 from bokucho.patcher.payload import safe_parts
 from bokucho.project import Project, unpacked_game_dir
+
+if TYPE_CHECKING:
+    from bokucho.application.rgss_font import FontFill
+    from bokucho.engines.unreal import UnrealGame
+
+_log = logging.getLogger(__name__)
 
 
 def _locations(value: Any, path: tuple = ()) -> dict[int, tuple]:
@@ -271,3 +280,92 @@ def write_unity_mount(project: Project, destination: Path, fonts: Path) -> None:
     if layout.il2cpp:
         metadata["backend"] = "il2cpp"
     (destination / "mount.json").write_text(json.dumps(metadata), encoding="utf-8")
+
+
+def write_unreal_mount(project: Project, destination: Path, work: Path) -> None:
+    """An archive of translated ``.locres`` files the engine mounts above the game's own, and
+    what the player's patcher changes in the game's fonts and assets beside them."""
+    from bokucho.engines.unreal import UnrealAdapter, stored_targets
+    from bokucho.engines.unreal_iostore import empty_container
+    from bokucho.engines.unreal_pak import packed_pak, read_footer
+    from bokucho.patcher.unreal_mount import archive_identity
+
+    adapter = UnrealAdapter(
+        project.config.source_lang, project.config.target_lang, project.config.engine.aes_key or ""
+    )
+    game_path = resolve_game_path(project)
+    game = adapter.game(game_path)
+    if any(game.folder.rglob("*.sig")):
+        raise InvalidProject(
+            "This game's archives are signed, and its program loads no archive without the "
+            "developer's signature; its text can be extracted and translated, not patched."
+        )
+    units = [unit for unit in injectable_units(project) if unit.target and unit.kind != "image"]
+    if not units:
+        raise InvalidProject("Nothing is translated yet, so there is nothing to patch.")
+    adapter.inject(units, game_path, work)
+    files = {
+        path.relative_to(work).as_posix(): path.read_bytes()
+        for path in sorted(work.rglob("*.locres"))
+    }
+    like = read_footer(next(path for path in game.paths if path.suffix.lower() == ".pak"))
+    fills = _unreal_font_fills(game, [unit.target for unit in units], work)
+    if fills:
+        files[f"{game.project}/Content/Bokucho-font-license.txt"] = b"\n\n".join(
+            sorted({fill.license for faces in fills.values() for fill in faces if fill})
+        )
+    pak = destination.joinpath(*safe_parts(game.patch_name()))
+    pak.parent.mkdir(parents=True)
+    try:
+        pak.write_bytes(packed_pak(files, like))
+        # From UE 5.6 a game with containers passes over an archive that has none beside it.
+        if (shared := game.folder / "global.utoc").is_file():
+            pak.with_suffix(".utoc").write_bytes(empty_container(shared))
+            pak.with_suffix(".ucas").write_bytes(b"")
+    except ValueError as exc:
+        raise InvalidProject(f"No patch can be made for this game: {exc}.") from exc
+    # A player may lack an optional archive, so only the one most of the text is in counts.
+    archive = Counter(unit.engine_ref["archive"] for unit in units).most_common(1)[0][0]
+    checks = {archive: archive_identity(game.root.joinpath(*safe_parts(archive)))}
+    fonts: dict[str, list[str | None]] = {}
+    numbers = count()
+    for name, faces in fills.items():
+        fonts[name] = [f"fonts/fill-{next(numbers)}.ttf" if fill else None for fill in faces]
+        (destination / "fonts").mkdir(exist_ok=True)
+        for file, fill in zip(fonts[name], faces, strict=True):
+            if file and fill:
+                (destination / file).write_bytes(fill.fill)
+    # The assets are the game's, so the player's patcher changes the player's own.
+    texts = {
+        name: [[form, source, target] for (form, source), target in targets.items()]
+        for name, targets in stored_targets(units).items()
+    }
+    (destination / "mount.json").write_text(
+        json.dumps({"kind": "unreal", "checks": checks, "fonts": fonts, "texts": texts}),
+        encoding="utf-8",
+    )
+
+
+def _unreal_font_fills(
+    game: UnrealGame, texts: list[str], work: Path
+) -> dict[str, list[FontFill | None]]:
+    """What draws the characters each face of the game's fonts lacks, by the font's path."""
+    from bokucho.application.rgss_font import fill_face
+    from bokucho.engines.unreal_font import face_count, font_file, game_fonts
+
+    fills = {}
+    copy = work / "font"
+    work.mkdir(exist_ok=True)
+    for name in game_fonts(game):
+        try:
+            font = font_file(game.files[name.casefold()].read())
+            copy.write_bytes(font)
+            faces = [
+                fill_face(copy, face, name, texts, cff=True) for face in range(face_count(font))
+            ]
+        except Exception as error:  # noqa: BLE001 - a font fill never stops a release
+            _log.warning("Font fill of %s skipped: %s", name, error)
+            continue
+        if any(faces):
+            fills[name] = faces
+    return fills

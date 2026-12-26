@@ -159,6 +159,14 @@ def _ink_box(font: TTFont, glyph: str) -> tuple[float, ...]:
     return pen.bounds
 
 
+def test_a_base_without_kanji_takes_the_donor_at_the_weight_it_goes_by(tmp_path: Path) -> None:
+    base = TTFont(_ring_font(tmp_path / "b.ttf", "A", stroke=140))
+    base["OS/2"].usWeightClass = 700
+    donor = TTFont(_variable_ring_font(tmp_path / "v.ttf", "日本檔"))
+    _, weight = build_fill(base, donor, "檔")
+    assert weight == 700
+
+
 def test_the_fill_is_in_the_base_units_and_centred(tmp_path: Path) -> None:
     base = TTFont(_square_font(tmp_path / "b.ttf", 4096, "日本", 3000, 4096))
     donor = TTFont(_square_font(tmp_path / "d.ttf", 1000, "日本檔", 732, 1000))

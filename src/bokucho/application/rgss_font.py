@@ -214,7 +214,9 @@ def build_fill(base: TTFont, donor: TTFont, characters: str) -> tuple[bytes, int
 
     base_upem = base["head"].unitsPerEm
     base_ink = _ink(base, REFERENCE)
-    weight, instance, factor, shift = _closest_instance(donor, base_ink, base_upem)
+    weight, instance, factor, shift = _closest_instance(
+        donor, base_ink, base_upem, base["OS/2"].usWeightClass
+    )
     base_cmap = base.getBestCmap()
     advances = Counter(base["hmtx"][base_cmap[ord(c)]][0] for c in REFERENCE if c in base_ink)
     advance = advances.most_common(1)[0][0] if advances else base_upem
@@ -240,9 +242,10 @@ def build_fill(base: TTFont, donor: TTFont, characters: str) -> tuple[bytes, int
 
 
 def _weight_candidates(
-    donor: TTFont, base_ink: dict[str, tuple[float, float, float]]
+    donor: TTFont, base_ink: dict[str, tuple[float, float, float]], named: int
 ) -> list[tuple[dict[str, float] | None, int | None]]:
-    """The donor as it is, or for a variable donor each weight it can be pinned at."""
+    """The donor as it is, or for a variable donor each weight it can be pinned at: that
+    nearest to ``named``, the weight the base goes by, when no kanji tells."""
     if "fvar" not in donor:
         return [(None, None)]
     axes = {axis.axisTag: axis for axis in donor["fvar"].axes}
@@ -251,17 +254,20 @@ def _weight_candidates(
     weights = [w for w in WEIGHTS if wght and wght.minValue <= w <= wght.maxValue]
     candidates = [({**defaults, "wght": w}, w) for w in weights]
     if not candidates or not set(base_ink) & set(_ink(donor, REFERENCE)):
-        return [(defaults, round(wght.defaultValue) if wght else None)]
+        if wght is None:
+            return [(defaults, None)]
+        weight = round(min(max(named, wght.minValue), wght.maxValue))
+        return [({**defaults, "wght": weight}, weight)]
     return candidates
 
 
 def _closest_instance(
-    donor: TTFont, base_ink: dict[str, tuple[float, float, float]], base_upem: int
+    donor: TTFont, base_ink: dict[str, tuple[float, float, float]], base_upem: int, named: int
 ) -> tuple[int | None, TTFont, float, float]:
     """The donor weight whose ink density is nearest the base's, with the scale and shift
     that put its kanji onto the base's."""
     best = None
-    for location, weight in _weight_candidates(donor, base_ink):
+    for location, weight in _weight_candidates(donor, base_ink, named):
         instance = instancer.instantiateVariableFont(donor, location) if location else donor
         ink = _ink(instance, REFERENCE)
         shared = [c for c in REFERENCE if c in ink and c in base_ink]
@@ -316,11 +322,14 @@ def plan_font_fill(texts: Iterable[str], game_root: Path, scripts: bytes | None)
     return fill_face(path, face, path.relative_to(game_root).as_posix(), texts)
 
 
-def fill_face(path: Path, face: int, where: str, texts: Iterable[str]) -> FontFill | None:
+def fill_face(
+    path: Path, face: int, where: str, texts: Iterable[str], cff: bool = False
+) -> FontFill | None:
     """What a patch carries to draw ``texts`` in face ``face`` of the game font at ``path``,
-    named ``where`` from the game root; None when nothing is."""
+    named ``where`` from the game root; None when nothing is. ``cff`` says that the patch
+    can add to CFF outlines too."""
     with TTFont(path, fontNumber=face) as base:
-        if "glyf" not in base:
+        if not cff and "glyf" not in base:
             _log.warning("Font fill skipped: %s has CFF outlines; Bokucho adds to TrueType.", where)
             return None
         characters = missing_characters(base, texts)

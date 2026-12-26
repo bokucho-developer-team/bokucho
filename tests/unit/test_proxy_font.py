@@ -279,6 +279,21 @@ def test_the_fill_adds_only_what_the_base_lacks(tmp_path: Path) -> None:
     assert merged["OS/2"].ulCodePageRange1 & (1 << 20)
 
 
+def test_an_added_glyph_keeps_the_place_of_its_curves(tmp_path: Path) -> None:
+    base = TTFont(_square_font(tmp_path / "base.ttf", 1000, "日", 800, 1000))
+    fill = TTFont(_square_font(tmp_path / "fill.ttf", 1000, "檔", 800, 1000))
+    pen = TTGlyphPen(None)
+    pen.moveTo((100, 0))
+    pen.qCurveTo((-100, 400), (100, 800))
+    pen.closePath()
+    curved = fill.getBestCmap()[ord("檔")]
+    fill["glyf"][curved], fill["hmtx"][curved] = pen.glyph(), (1000, -100)
+    merged = _reloaded(merged_font(base, _reloaded(fill), "Bokucho Base"))
+    glyph = merged.getBestCmap()[ord("檔")]
+    # The bearing goes by the points of the outline, where the curve does not reach.
+    assert merged["hmtx"][glyph][1] == merged["glyf"][glyph].xMin == -100
+
+
 def test_a_character_beyond_the_bmp_gets_a_long_cmap(tmp_path: Path) -> None:
     base = TTFont(_square_font(tmp_path / "base.ttf", 1000, "日", 800, 1000))
     fill = TTFont(_square_font(tmp_path / "fill.ttf", 1000, "\U00020000", 800, 1000))

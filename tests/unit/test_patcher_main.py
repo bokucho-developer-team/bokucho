@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 from dataclasses import replace
+from io import BytesIO, TextIOWrapper
 from pathlib import Path
 
 import pytest
@@ -47,6 +48,18 @@ def test_apply_without_the_window_patches_the_folder(tmp_path: Path) -> None:
 
     assert main([str(_write_patch(tmp_path)), "--apply", str(game)]) == 0
     assert (game / "Game.exe").read_bytes() == TRANSLATED
+
+
+def test_a_console_without_chinese_stops_nothing(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sys, "stdout", TextIOWrapper(BytesIO(), encoding="cp1252"))
+    game = tmp_path / "game"
+    game.mkdir()
+    (game / "Game.exe").write_bytes(ORIGINAL)
+    patch = str(_write_patch(tmp_path))
+    assert main([patch, "--apply", str(game)]) == 0
+    assert (game / "Game.exe").read_bytes() == TRANSLATED
+    assert main([patch, "--restore", str(game)]) == 0
+    assert (game / "Game.exe").read_bytes() == ORIGINAL
 
 
 def test_a_refusal_is_exit_code_one(tmp_path: Path, capsys) -> None:
@@ -1075,6 +1088,34 @@ def test_a_listed_name_no_file_can_have_goes_unheeded(tmp_path: Path, name: str)
     apply(game, _patch())
 
     assert sorted(path.name for path in game.iterdir()) == ["Game.exe", "Game.exe.bak"]
+
+
+@pytest.mark.parametrize(
+    ("identified", "data", "kept"),
+    [(False, b"", False), (False, b"theirs", True), (True, b"", True), (True, b"theirs", True)],
+)
+def test_a_file_put_at_a_name_listed_before_it_was_made(
+    tmp_path: Path, identified: bool, data: bytes, kept: bool
+) -> None:
+    game = tmp_path / "game"
+    game.mkdir()
+    (game / "Game.exe").write_bytes(ORIGINAL)
+    scratch = game / "font.ttf.0123456789abcdef.bokucho-tmp"
+    lines = json.dumps([scratch.name, None, None]).encode() + b"\n"
+    if identified:
+        scratch.write_bytes(b"")
+        lines += _listed(game, scratch.name)
+    # Made while the first is still there, it is surely another file.
+    other = game / "other"
+    other.write_bytes(data)
+    os.replace(other, scratch)
+    (game / core.LOCK).write_bytes(core._LOCK_MARK + lines)
+
+    apply(game, _patch())
+
+    # Only an empty file, where no file was yet told apart, passes for the patcher's own.
+    assert scratch.exists() is kept
+    assert not kept or scratch.read_bytes() == data
 
 
 def test_a_listed_line_nested_past_what_the_parser_follows_goes_unheeded(tmp_path: Path) -> None:

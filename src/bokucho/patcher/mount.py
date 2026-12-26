@@ -40,6 +40,7 @@ RPGMAKER = "rpgmaker"
 RENPY = "renpy"
 UNITY = "unity"
 CS2 = "cs2"
+UNREAL = "unreal"
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,9 @@ _TEXT = {
     CS2: MountText(
         "CatSystem2 遊戲資料", "正在安裝 CatSystem2 翻譯檔。", "正在移除 CatSystem2 翻譯檔。"
     ),
+    UNREAL: MountText(
+        "Unreal Engine 遊戲資料", "正在安裝翻譯 .pak 檔。", "正在移除翻譯 .pak 檔。"
+    ),
 }
 
 
@@ -73,7 +77,7 @@ def mount_kind(patch: Patch) -> str:
             kind = json.loads(archive.read("mount.json")).get("kind", RPGMAKER)
     except (OSError, ValueError, KeyError, AttributeError, BadZipFile):
         return RPGMAKER
-    return kind if kind in (RENPY, UNITY, CS2) else RPGMAKER
+    return kind if kind in (RENPY, UNITY, CS2, UNREAL) else RPGMAKER
 
 
 def mount_text(patch: Patch) -> MountText:
@@ -198,6 +202,10 @@ def inspect_mount(folder: Path, patch: Patch) -> FolderState:
         from bokucho.patcher.cs2_mount import inspect_cs2
 
         return inspect_cs2(folder, patch)
+    if mount_kind(patch) == UNREAL:
+        from bokucho.patcher.unreal_mount import inspect_unreal
+
+        return inspect_unreal(folder, patch)
     try:
         metadata = _metadata(patch.mount)
         record = _record(folder)
@@ -257,6 +265,11 @@ def install_mount(folder: Path, patch: Patch, log: Log | None = None) -> None:
         from bokucho.patcher.cs2_mount import install_cs2
 
         install_cs2(folder, patch)
+        return
+    if mount_kind(patch) == UNREAL:
+        from bokucho.patcher.unreal_mount import install_unreal
+
+        install_unreal(folder, patch, log)
         return
     created: list[Path] = []
     directories: list[Path] = []
@@ -374,6 +387,10 @@ def restore_mount(folder: Path, patch: Patch) -> list[str]:
         from bokucho.patcher.cs2_mount import restore_cs2
 
         return restore_cs2(folder)
+    if mount_kind(patch) == UNREAL:
+        from bokucho.patcher.unreal_mount import restore_unreal
+
+        return restore_unreal(folder)
     try:
         record = _record(folder)
         if record is None:

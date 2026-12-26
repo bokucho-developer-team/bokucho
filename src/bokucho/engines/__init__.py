@@ -17,6 +17,7 @@ _REGISTRY = {
     "rpgmaker-vx": "bokucho.engines.rpgmaker:RpgMakerAdapter",
     "rpgmaker-vx-ace": "bokucho.engines.rpgmaker:RpgMakerAdapter",
     "unity": "bokucho.engines.unity:UnityAdapter",
+    "unreal": "bokucho.engines.unreal:UnrealAdapter",
 }
 
 RPGMAKER_ENGINES = frozenset({

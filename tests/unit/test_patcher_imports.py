@@ -25,6 +25,10 @@ def test_the_patcher_imports_only_its_runtime_compiler_and_compression() -> None
         "bokucho.engines.pgmmv",
         "bokucho.engines.rpgmaker",
         "bokucho.engines.rpgmaker_scripts",
+        "bokucho.engines.unreal",
+        "bokucho.engines.unreal_font",
+        "bokucho.engines.unreal_iostore",
+        "bokucho.engines.unreal_pak",
         "bokucho.project",
         # The fill font is merged with fontTools, which proxy_font already brings along.
         "fontTools.ttLib",
