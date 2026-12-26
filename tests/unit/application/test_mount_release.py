@@ -66,6 +66,8 @@ def test_rpgmaker_publishes_a_plugin_without_copied_game_data(tmp_path: Path, va
         assert metadata["registry"] == f"{prefix}js/plugins.js"
         assert f"{prefix}data/System.json" in metadata["checks"]
         script = archive.read(f"{prefix}js/plugins/Bokucho.js").decode("utf-8")
+        assert "__BOKUCHO_" not in script
+        assert 'if (false) window.addEventListener("load", mount);' in script
         line = next(line for line in script.splitlines() if "var translations = " in line)
         translations = json.loads(line.split(" = ", 1)[1].removesuffix(";"))
         assert translations["System.json"] == [

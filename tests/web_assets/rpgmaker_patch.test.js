@@ -185,7 +185,7 @@ test("MZ equipment traits match a whole row and preserve signed values and drawi
   expect(row("other 回数 12")[0]).toBe("other 回数 12");
 });
 
-function plugin(translations, pictures = {}, extra = {}) {
+function plugin(translations, pictures = {}, extra = {}, loadsFirst = false) {
   const seen = [];
   const context = {
     ...extra,
@@ -199,8 +199,9 @@ function plugin(translations, pictures = {}, extra = {}) {
   const values = {
     __BOKUCHO_TRANSLATIONS__: translations,
     __BOKUCHO_PICTURES__: pictures,
+    __BOKUCHO_LOADS_FIRST__: loadsFirst,
   };
-  runInNewContext(template.replace(/__BOKUCHO_(?:TRANSLATIONS|PICTURES)__/g,
+  runInNewContext(template.replace(/__BOKUCHO_(?:TRANSLATIONS|PICTURES|LOADS_FIRST)__/g,
     (token) => JSON.stringify(values[token])), context);
   return { context, seen };
 }
@@ -248,4 +249,26 @@ test("MV keeps its unencrypted system-image exception after mounting", () => {
   expect(context.Decrypter.checkImgIgnore("bokucho/img/system/Window.png")).toBe(true);
   expect(context.Decrypter.checkImgIgnore("bokucho/img/pictures/sign.png")).toBe(false);
   expect(context.Decrypter.checkImgIgnore("img/system/Window.png")).toBe(true);
+});
+
+test("loaded before other plugins, text and pictures survive a plugin that replaces the loaders", () => {
+  const listeners = [];
+  const { context } = plugin(
+    { "Actors.json": [[{ path: [1, "name"], source: "Hero", target: "勇者" }]] },
+    { "img/pictures/sign": true },
+    { addEventListener(event, run) { if (event === "load") listeners.push(run); } },
+    true,
+  );
+  const seen = [];
+  context.DataManager.loadDataFile = (name, source) => { seen.push([name, source]); };
+  context.DataManager.onLoad = (object) => { seen.push(object[1].name); };
+  context.ImageManager.loadBitmap = (...args) => ["replaced", ...args];
+  listeners.forEach((run) => run());
+  context.DataManager.loadDataFile("$dataActors", "Actors.json");
+  context.$dataActors = [null, { name: "Hero" }];
+  context.DataManager.onLoad(context.$dataActors);
+  expect(seen).toEqual([["$dataActors", "Actors.json"], "勇者"]);
+  expect(context.ImageManager.loadBitmap("img/pictures/", "sign")).toEqual(
+    ["replaced", "bokucho/img/pictures/", "sign"],
+  );
 });
