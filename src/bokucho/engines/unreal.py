@@ -18,7 +18,7 @@ from bokucho.application.contracts import (
     ProgressSink,
 )
 from bokucho.application.errors import InvalidProject
-from bokucho.engines import unreal_iostore, unreal_pak, unreal_strings
+from bokucho.engines import unreal_cooked, unreal_iostore, unreal_pak, unreal_strings
 from bokucho.engines.base import EngineAdapter
 from bokucho.engines.unreal_binary import opens
 from bokucho.engines.unreal_iostore import Container
@@ -43,8 +43,13 @@ _LOCRES = re.compile(
     r"(?P<folder>.+/Content/Localization/(?P<target>[^/]+))/(?P<culture>[^/]+)/[^/]+\.locres",
     re.IGNORECASE,
 )
-_ASSETS = (".uasset", ".umap", ".uexp")
+_PACKAGES = (".uasset", ".umap")
+_ASSETS = (*_PACKAGES, ".uexp")
+#: Data beside a package, which says where it lies by where the package's objects end.
+_BULK = (".ubulk", ".uptnl")
 _ASSETS_PER_EVENT = 100
+#: Longer than the header of most packages.
+_HEADER = 1 << 16
 #: How an asset and a ``.locres`` start.
 _KNOWN_STARTS = (bytes.fromhex("C1832A9E"), bytes.fromhex("0E147475"))
 _CULTURES = {"zh-tw": "zh-Hant", "zh-cn": "zh-Hans"}
@@ -176,24 +181,72 @@ class UnrealGame:
 
     def rewritable(self, file: _File) -> bool:
         """Whether the text stored in ``file`` can be changed there."""
-        if not isinstance(file.archive, Container) or self.classes is None:
+        if isinstance(file.archive, Pak):
+            return file.name.lower().endswith(_PACKAGES) and not any(
+                self._beside(file, ending) for ending in _BULK
+            )
+        if self.classes is None:
             return False
         try:
             return file.archive.list_version > 0
         except (OSError, ValueError):
             return False
 
-    def retexted(
-        self, name: str, targets: Mapping[tuple[str, str], str]
-    ) -> unreal_iostore.Package:
-        """The package ``name`` with the texts it stores replaced, by form and text; a
-        ``ValueError`` when it does not hold them all."""
+    def _beside(self, file: _File, ending: str) -> _File | None:
+        """The file that holds another part of the package ``file``."""
+        return self.files.get(f"{file.name.rpartition('.')[0]}{ending}".casefold())
+
+    def _whole(self, file: _File, start: bytes) -> bytes:
+        """A package in a ``.pak`` that starts with ``start``, the objects kept beside it
+        included."""
+        objects = self._beside(file, ".uexp")
+        return start + objects.archive.read(objects.name) if objects else start
+
+    def may_store_text(self, file: _File) -> bool:
+        """Whether the package ``file`` has fields of text, told from its header where that
+        spares reading the rest."""
+        if isinstance(file.archive, Container):
+            return True
+        try:
+            start = file.archive.read(file.name, _HEADER)
+            size = unreal_cooked.header_size(start)
+            if size > len(start):
+                start = file.archive.read(file.name, size)
+        except (OSError, ValueError):  # reading all of it says what is wrong
+            return True
+        return unreal_cooked.may_store_text(start)
+
+    def stored(self, file: _File, data: bytes) -> tuple[dict[tuple[str, str], None], set[str]]:
+        """The texts that the package ``file``, which holds ``data``, stores for every
+        language, by form and text, and the strings its code spells out; a ``ValueError``
+        when it is laid out in a way that is not known."""
+        if isinstance(file.archive, Container):
+            assert self.classes is not None
+            texts = dict.fromkeys(
+                (text.form, text.text) for text in unreal_strings.stored_texts(data, self.classes)
+            )
+            return texts, set(unreal_strings.code_strings(data, self.classes))
+        if not unreal_cooked.may_store_text(data):
+            return {}, set()
+        whole = self._whole(file, data)
+        texts = dict.fromkeys((text.form, text.text) for text in unreal_cooked.stored_texts(whole))
+        return texts, set(unreal_cooked.code_strings(whole))
+
+    def retexted(self, name: str, targets: Mapping[tuple[str, str], str]) -> dict[str, bytes]:
+        """The files of the package ``name`` with the texts it stores replaced, by form and
+        text; a ``ValueError`` when it does not hold them all."""
         file = self.files.get(name.casefold())
         if file is None or not self.rewritable(file):
             raise ValueError(f"{name} is not there or cannot be changed")
-        assert isinstance(file.archive, Container) and self.classes is not None
-        data = unreal_strings.retexted(file.archive.read(file.name), self.classes, targets)
-        return file.archive.package(file.name, data)
+        start = file.archive.read(file.name)
+        if isinstance(file.archive, Container):
+            assert self.classes is not None
+            return {file.name: unreal_strings.retexted(start, self.classes, targets)}
+        data = unreal_cooked.retexted(self._whole(file, start), targets)
+        objects = self._beside(file, ".uexp")
+        if objects is None:
+            return {file.name: data}
+        return {file.name: data[: len(start)], objects.name: data[len(start) :]}
 
     def own_files(self) -> Iterator[_File]:
         """The files that are the game's, not the engine's."""
@@ -349,7 +402,7 @@ class UnrealAdapter(EngineAdapter):
         for index, file in enumerate(assets, start=1):
             token.raise_if_cancelled()
             try:
-                data = file.read()
+                data = file.read() if localizable or game.may_store_text(file) else b""
             except InvalidProject as exc:
                 sink.publish(
                     ProgressEvent(
@@ -393,7 +446,7 @@ class UnrealAdapter(EngineAdapter):
         for name, targets in stored_targets(units).items():
             token.raise_if_cancelled()
             try:
-                assets[name] = game.retexted(name, targets).data
+                assets |= game.retexted(name, targets)
             except (OSError, ValueError) as exc:
                 raise InvalidProject(f"{name}: {exc}; extract the text again.") from exc
         for unit in units:
@@ -453,14 +506,12 @@ class _StoredTexts:
     def add(self, file: _File, data: bytes, ref: dict[str, str]) -> None:
         if not self._game.rewritable(file):
             return
-        classes = self._game.classes
-        assert classes is not None
         try:
-            texts = unreal_strings.stored_texts(data, classes)
-            self._in_code.update(unreal_strings.code_strings(data, classes))
-        except ValueError:  # a package laid out in a way that is not known
+            texts, in_code = self._game.stored(file, data)
+        except (OSError, ValueError):  # a package laid out in a way that is not known
             return
-        for form, text in dict.fromkeys((text.form, text.text) for text in texts):
+        self._in_code |= in_code
+        for form, text in texts:
             unit = self._units.get((form, text))
             if unit is None:
                 # A game may look one string up by another, so both get one translation.

@@ -23,7 +23,7 @@ _MARKED = re.compile(rb"([\x01-\x1f])\0\0\0\xff\x01\0\0\0")
 #: The length of a string of two-byte characters.
 _WIDE = re.compile(rb"(?=[\0-\xff][\xc0-\xff]\xff\xff)")
 #: A string of two-byte characters in a Blueprint's compiled code.
-_CODE_STRING = re.compile(rb"\x34((?:[^\0].|\0[^\0]){1,4096}+)\0\0", re.DOTALL)
+CODE_STRING = re.compile(rb"\x34((?:[^\0].|\0[^\0]){1,4096}+)\0\0", re.DOTALL)
 _FUNCTION = "/Script/CoreUObject.Function"
 #: The program's classes that hold strings a player reads. The others may hold pictures,
 #: shapes or sound, where chance bytes look like text.
@@ -64,7 +64,8 @@ class Classes:
         return export.class_index in self._functions
 
 
-def _readable(text: str) -> bool:
+def readable(text: str) -> bool:
+    """Whether ``text`` is one a player can read."""
     if len(text) == 1 and _RARE_HAN[0] <= text <= _RARE_HAN[1]:
         return False
     plain = text.translate({ord(space): " " for space in "\r\n\t"})
@@ -73,7 +74,7 @@ def _readable(text: str) -> bool:
     )
 
 
-def _beyond_latin(text: str) -> bool:
+def beyond_latin(text: str) -> bool:
     return any(letter >= _BEYOND_LATIN and letter.isalpha() for letter in text)
 
 
@@ -84,7 +85,7 @@ def _string(data: bytes, at: int, end: int) -> tuple[int, str] | None:
         text = reader.string()
     except ValueError:
         return None
-    return (reader.at, text) if reader.at <= end and _readable(text) else None
+    return (reader.at, text) if reader.at <= end and readable(text) else None
 
 
 def _marked(data: bytes, export: Export) -> Iterator[int]:
@@ -125,7 +126,7 @@ def stored_texts(data: bytes, classes: Classes) -> list[Stored]:
         for form, places in ((MARKED, _marked), (PLAIN, _plain)):
             for start in places(data, export):
                 string = _string(data, start, export.end)
-                if string is None or form == PLAIN and not _beyond_latin(string[1]):
+                if string is None or form == PLAIN and not beyond_latin(string[1]):
                     continue
                 end, text = string
                 if taken.take(start, end):
@@ -136,7 +137,7 @@ def stored_texts(data: bytes, classes: Classes) -> list[Stored]:
 def code_strings(data: bytes, classes: Classes) -> Iterator[str]:
     """The strings that a package's Blueprint code spells out, and may compare others with."""
     for export in filter(classes.is_code, exports(data)):
-        for match in _CODE_STRING.finditer(data, export.start, export.end):
+        for match in CODE_STRING.finditer(data, export.start, export.end):
             yield match[1].decode("utf-16-le", "replace")
 
 

@@ -1,5 +1,5 @@
 """Install and restore an Unreal Engine translation: one ``_P.pak`` beside the game's archives,
-with a container of the assets whose own text changed where the game has containers.
+with the assets whose own text changed in it, or in a container where the game has containers.
 
 The engine mounts every archive in ``Content/Paks`` whose name ends in ``_P`` above the
 others, so its files replace theirs of the same name and no game file changes.
@@ -151,7 +151,8 @@ def _completed(folder: Path, contents: _Contents, log: Log) -> dict[str, bytes]:
 
     if not contents.fills and not contents.texts:
         return contents.files
-    files, changed = dict(contents.files), {}
+    files, added = dict(contents.files), {}
+    changed = False
     try:
         game = UnrealGame(folder)
         _refuse_links(folder, game)
@@ -160,12 +161,16 @@ def _completed(folder: Path, contents: _Contents, log: Log) -> dict[str, bytes]:
         log(f"讀不到遊戲封包（{error}），略過補字與素材內的文字；其他翻譯照常套用。")
     else:
         if contents.fills:
-            files[contents.pak] = _with_fonts(game, contents, log)
+            added = _filled_fonts(game, contents, log)
         if contents.texts:
-            changed = _with_texts(game, contents, log)
+            assets, packages = _translated_assets(game, contents, log)
+            changed = bool(assets or packages)
+            added |= assets
+            files |= packages
+        files[contents.pak] = _with_files(contents.files[contents.pak], added)
     if contents.texts and not changed and not _has_locres(contents):
         raise PatchError("這個補丁的翻譯都在遊戲素材裡，但沒有一個素材能改寫，所以沒有套用。")
-    return files | changed
+    return files
 
 
 def _refuse_links(folder: Path, game: UnrealGame) -> None:
@@ -191,33 +196,48 @@ def _unpacked(data: bytes) -> tuple[dict[str, bytes], Footer]:
         return {name: pak.read(name) for name in pak.names()}, pak.footer
 
 
-def _with_texts(game: UnrealGame, contents: _Contents, log: Log) -> dict[str, bytes]:
-    """The container of the game's own assets with the texts they store translated."""
+def _with_files(pak: bytes, added: dict[str, bytes]) -> bytes:
+    from bokucho.engines.unreal_pak import packed_pak
+
+    if not added:
+        return pak
+    files, footer = _unpacked(pak)
+    return packed_pak(files | added, footer)
+
+
+def _translated_assets(
+    game: UnrealGame, contents: _Contents, log: Log
+) -> tuple[dict[str, bytes], dict[str, bytes]]:
+    """The game's own assets with the texts they store translated: those of its ``.pak``
+    files, and the container of the others."""
     from bokucho.engines.unreal_iostore import Container, packed_container
 
     log("正在翻譯遊戲素材內的文字。")
+    assets: dict[str, bytes] = {}
     packages, version = [], 0
     for name, targets in contents.texts.items():
         try:
-            packages.append(game.retexted(name, targets))
+            changed = game.retexted(name, targets)
             archive = game.files[name.casefold()].archive
-            assert isinstance(archive, Container)
-            version = archive.list_version
+            if isinstance(archive, Container):
+                packages += [archive.package(*file) for file in changed.items()]
+                version = archive.list_version
+            else:
+                assets |= changed
         except Exception as error:  # noqa: BLE001 - the rest of the translation applies
             log(f"無法翻譯 {name} 內的文字（{error}），略過；其他翻譯照常套用。")
     if not packages:
-        return {}
+        return assets, {}
     path = PurePosixPath(contents.pak)
     identity = hashlib.sha256(contents.pak.encode()).digest()[:8]
     toc, data = packed_container(game.shared, version, identity, packages)
-    return {str(path.with_suffix(".utoc")): toc, str(path.with_suffix(".ucas")): data}
+    return assets, {str(path.with_suffix(".utoc")): toc, str(path.with_suffix(".ucas")): data}
 
 
-def _with_fonts(game: UnrealGame, contents: _Contents, log: Log) -> bytes:
-    """The patch's archive with the game's own fonts in it, the characters they lack added;
-    without those that cannot be: the translation applies."""
+def _filled_fonts(game: UnrealGame, contents: _Contents, log: Log) -> dict[str, bytes]:
+    """The game's own fonts with the characters they lack added, without those that cannot
+    be: the translation applies."""
     from bokucho.engines.unreal_font import filled_font
-    from bokucho.engines.unreal_pak import packed_pak
 
     log("正在補上遊戲字型缺的字。")
     filled = {}
@@ -226,8 +246,7 @@ def _with_fonts(game: UnrealGame, contents: _Contents, log: Log) -> bytes:
             filled[name] = filled_font(game.files[name.casefold()].read(), fills)
         except Exception as error:  # noqa: BLE001 - a font fill never stops the translation
             log(f"無法補上 {name} 缺的字（{error}），略過補字；翻譯照常套用。")
-    files, footer = _unpacked(contents.files[contents.pak])
-    return packed_pak(files | filled, footer)
+    return filled
 
 
 def inspect_unreal(folder: Path, patch: Patch) -> FolderState:

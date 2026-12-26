@@ -22,6 +22,7 @@ from bokucho.application.errors import InvalidProject
 from bokucho.application.projects import CreateProjectRequest, create_project
 from bokucho.application.release import build_patch
 from bokucho.engines.unreal import UnrealAdapter
+from bokucho.engines.unreal_binary import packed_string
 from bokucho.engines.unreal_font import font_file
 from bokucho.engines.unreal_iostore import Container
 from bokucho.engines.unreal_locres import Locres, Text, packed_locres, read_locres
@@ -35,6 +36,7 @@ from bokucho.project import Project
 from unreal_archives import (
     KEY,
     TABLE,
+    Cooked,
     container,
     hashed_pak,
     identity,
@@ -451,3 +453,41 @@ def test_a_translation_of_stored_text_alone_makes_a_patch(game, only_stored) -> 
     assert main([str(only_stored), "--apply", str(game)]) == 0
     assert Pak(game / PATCH).names() == []
     assert len(Container((game / PATCH).with_suffix(".utoc")).packages()) == 1
+
+
+def _cooked(text: str) -> tuple[bytes, bytes]:
+    cooked = Cooked()
+    line = cooked.field("Say", "StrProperty", packed_string(text))
+    cooked.add("/Script/MyGame.Item", line + bytes(8))
+    return cooked.files()
+
+
+def test_a_line_in_an_asset_of_a_pak_is_changed_in_the_players_own_copy(game, project) -> None:
+    objects = ITEM.replace(".uasset", ".uexp")
+    paks = game / "MyGame" / "Content" / "Paks"
+    files = {LOCRES: packed_locres(Locres(1, TEXTS))}
+    files |= dict(zip((ITEM, objects), _cooked("看板だ"), strict=True))
+    (paks / "MyGame-Windows.pak").write_bytes(hashed_pak(files, KEY))
+    units = UnrealAdapter("ja").extract(game)
+    for unit in units:
+        unit.target = {"はじめる": "開始", "看板だ": "這是招牌"}.get(unit.source, "")
+    project.save_string_file(StringFile(source_file="Game", units=units), "Game.json")
+    before = _snapshot(game)
+    executable = _built(Project.load(project.root))
+    patch = read_patch(executable.read_bytes())
+    assert patch.mount is not None
+    with ZipFile(BytesIO(patch.mount)) as archive:
+        # None of the game's own assets is in the patch.
+        assert archive.namelist().count(PATCH) == 1
+        (game.parent / "patch.pak").write_bytes(archive.read(PATCH))
+    assert Pak(game.parent / "patch.pak").names() == [LOCRES]
+
+    assert main([str(executable), "--apply", str(game)]) == 0
+    assert inspect(game, patch).state is State.PATCHED
+    pak = Pak(game / PATCH)
+    assert (pak.read(ITEM), pak.read(objects)) == _cooked("這是招牌")
+    assert read_locres(pak.read(LOCRES)).texts[0].text == "開始"
+    assert not (game / PATCH).with_suffix(".utoc").exists()
+
+    assert main([str(executable), "--restore", str(game)]) == 0
+    assert _snapshot(game) == before
