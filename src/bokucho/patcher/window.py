@@ -27,7 +27,7 @@ LICENSE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 
 
 def license_text() -> str:
-    """The GPL and the third-party notices: beside this module once frozen, else at the root."""
+    """The GPL and the third-party notices: beside this module once packaged, else at the root."""
     folder = Path(__file__).resolve().parent
     if not (folder / LICENSE_FILES[0]).is_file():
         folder = folder.parents[2]

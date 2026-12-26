@@ -94,6 +94,10 @@ Repository = "https://github.com/bokucho-developer-team/bokucho"
 [tool.hatch.build.targets.wheel]
 packages = ["src/bokucho"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"LICENSE" = "bokucho/patcher/LICENSE"
+"THIRD_PARTY_NOTICES.md" = "bokucho/patcher/THIRD_PARTY_NOTICES.md"
+
 [tool.hatch.build]
 artifacts = ["src/bokucho/resources/**"]
 

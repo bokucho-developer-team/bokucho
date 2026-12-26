@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+
 PATCHER = Path(__file__).resolve().parents[2] / "src" / "bokucho" / "patcher"
 
 
@@ -63,6 +65,7 @@ def _build_script() -> ModuleType:
 
 
 def test_a_patch_carries_the_license_of_what_it_is_made_of() -> None:
+    pytest.importorskip("tkinter")
     from bokucho.patcher.window import LICENSE_FILES, license_text
 
     arguments = _build_script().patcher_arguments()
