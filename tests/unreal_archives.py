@@ -146,6 +146,81 @@ def package(objects: Sequence[tuple[int, bytes]]) -> bytes:
     return summary + entries + b"".join(data for _, data in objects) + bytes.fromhex("C1832A9E")
 
 
+#: Where a cooked object holds the place of the data after it.
+DATA_AFTER = b"\xff@place@"
+
+
+class Cooked:
+    """A package as Unreal Engine 4 cooks it for a ``.pak``."""
+
+    def __init__(self) -> None:
+        self._names = ["None"]
+        self._imports: list[tuple[int, str]] = []
+        self._objects: list[tuple[int, bytes]] = []
+
+    def name(self, text: str) -> bytes:
+        if text not in self._names:
+            self._names.append(text)
+        return struct.pack("<2i", self._names.index(text), 0)
+
+    def field(self, name: str, kind: str, value: bytes, *types: str) -> bytes:
+        """A field with its type and length; ``types`` are those it names beside its own."""
+        extra = b"".join(map(self.name, types)) + bytes(
+            {"StructProperty": 16, "BoolProperty": 1}.get(kind, 0)
+        )
+        head = self.name(name) + self.name(kind) + struct.pack("<2i", len(value), 0)
+        return head + extra + b"\0" + value
+
+    def structs(self, name: str, *values: bytes) -> bytes:
+        """An array of structures, each its fields."""
+        inner = self.field(name, "StructProperty", b"".join(values), "Line")
+        return self.field(
+            name, "ArrayProperty", struct.pack("<I", len(values)) + inner, "StructProperty"
+        )
+
+    def add(self, class_path: str, data: bytes) -> None:
+        """An object of a class of the program, or of a Blueprint when there is no path."""
+        index = 0
+        if class_path:
+            module, _, name = class_path.partition(".")
+            self.name(module)
+            self.name(name)
+            self._imports += [(0, module), (-len(self._imports) - 1, name)]
+            index = -len(self._imports)
+        self._objects.append((index, data))
+
+    def files(self) -> tuple[bytes, bytes]:
+        """The ``.uasset`` and the ``.uexp``."""
+        names = b"".join(packed_string(name) + bytes(4) for name in self._names)
+        imports = b"".join(
+            bytes(16) + struct.pack("<i", outer) + self.name(name) for outer, name in self._imports
+        )
+        front = 193
+        imports_at = front + len(names)
+        exports_at = imports_at + len(imports)
+        depends_at = exports_at + 104 * len(self._objects)
+        start = depends_at + 4 * len(self._objects)
+        exports = data = b""
+        for class_index, held in self._objects:
+            at = start + len(data)
+            if DATA_AFTER in held:
+                place = at + held.index(DATA_AFTER) + len(DATA_AFTER)
+                held = held.replace(DATA_AFTER, struct.pack("<q", place))
+            exports += struct.pack("<i24x2q60x", class_index, len(held), at)
+            data += held
+        header = struct.pack("<Ii16xI", 0x9E2A83C1, -7, start) + packed_string("None")
+        header += struct.pack(
+            "<I13i16x", 0x80000000, len(self._names), front, 0, 0, len(self._objects), exports_at,
+            len(self._imports), imports_at, depends_at, 0, 0, 0, 0,
+        )
+        header += struct.pack("<3I", 1, len(self._objects), len(self._names))
+        header += (bytes(10) + packed_string("")) * 2 + bytes(20)
+        header += struct.pack("<Q", start + len(data)) + bytes(16)
+        assert len(header) == front
+        tables = names + imports + exports + bytes(4 * len(self._objects))
+        return header + tables, data + bytes.fromhex("C1832A9E")
+
+
 def package_list(needs: Mapping[str, Sequence[bytes]]) -> bytes:
     """A container's list of the packages in the files ``needs`` names, and what each needs."""
     entries, rest = b"", b""

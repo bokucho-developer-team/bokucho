@@ -76,6 +76,8 @@ PORTABLE_DOCUMENTS = (
     "PORTABLE_README.md",
     "THIRD_PARTY_NOTICES.md",
 )
+#: What the patcher's window shows as its license (``LICENSE_FILES`` there).
+PATCHER_DOCUMENTS = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 PORTABLE_DIRECTORIES = ("licenses", UNITY_FONTS_DIR.name)
 
 
@@ -140,6 +142,10 @@ def patcher_arguments() -> list[str]:
         f"--workpath={BUILD_ROOT / 'patcher-work'}",
         f"--specpath={BUILD_ROOT / 'patcher-spec'}",
     ]
+    # A patch reaches players on its own, without the files beside Bokucho.exe.
+    arguments.extend(
+        f"--add-data={ROOT / name}{os.pathsep}bokucho/patcher" for name in PATCHER_DOCUMENTS
+    )
     if sys.version_info < (3, 14):
         arguments.append("--hidden-import=backports.zstd")
     arguments.extend(f"--exclude-module={module}" for module in (*EXCLUDED_MODULES, "lingua"))

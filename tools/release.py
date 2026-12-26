@@ -27,6 +27,7 @@ SECTION_OF_SCOPE = {
     "engines": "Engines",
     "kirikiri": "Engines",
     "livemaker": "Engines",
+    "pgmmv": "Engines",
     "renpy": "Engines",
     "rpgmaker": "Engines",
     "rpgmv": "Engines",

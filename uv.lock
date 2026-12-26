@@ -182,7 +182,7 @@ wheels = [
 
 [[package]]
 name = "bokucho"
-version = "1.0.3"
+version = "1.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "backports-zstd", marker = "python_full_version < '3.14'" },
