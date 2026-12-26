@@ -72,6 +72,21 @@ def test_a_changed_package_is_the_one_the_engine_would_cook() -> None:
     assert changed == _package("開門", "聲音的大小", "鍵")
 
 
+@pytest.mark.parametrize("class_path", ["/Script/MyGame.Item", TABLE_CLASS])
+def test_a_number_that_equals_its_own_place_is_kept(class_path: str) -> None:
+    cooked = Cooked()
+    numbers = struct.pack("<3I", 4, 1, 4) + DATA_AFTER
+    fields = cooked.field("Say", "StrProperty", packed_string("看板だ"))
+    fields += cooked.field("Numbers", "ArrayProperty", numbers, "IntProperty") + NONE
+    if class_path == TABLE_CLASS:
+        fields = NONE + struct.pack("<2I", 0, 1) + cooked.name("One") + fields
+    cooked.add(class_path, fields)
+    data = b"".join(cooked.files())
+    at = data.index(numbers[:12])
+    changed = retexted(data, {(PLAIN, "看板だ"): "這是招牌"})
+    assert data[at : at + 20] in changed
+
+
 def test_a_text_that_is_gone_is_refused() -> None:
     with pytest.raises(ValueError, match="no longer there"):
         retexted(_package("一", "二", "三"), {(PLAIN, "四"): "4"})
@@ -84,6 +99,9 @@ def test_a_text_that_is_gone_is_refused() -> None:
         pytest.param(lambda data: data[:-40], id="cut short"),
         pytest.param(lambda data: data[:4] + struct.pack("<i", -8) + data[8:], id="version 5"),
         pytest.param(lambda data: data[:60] + b"\1" + data[61:], id="tables moved"),
+        pytest.param(
+            lambda data: data[:45] + struct.pack("<i", -4) + data[49:], id="names before the start"
+        ),
     ],
 )
 def test_a_package_laid_out_in_an_unknown_way_is_refused(damage) -> None:
@@ -131,6 +149,21 @@ def test_a_line_written_into_an_asset_of_a_pak_is_translated(tmp_path: Path, spl
         for path in (tmp_path / "out").rglob("*") if path.is_file()
     }
     assert written == files("釣り", "這是招牌", "낚시를 하자")
+
+
+def test_a_string_that_only_the_code_of_another_package_names_is_left(tmp_path: Path) -> None:
+    cooked = Cooked()
+    code = b"\x34" + "看板だ".encode("utf-16-le") + b"\0\0"
+    cooked.add("/Script/CoreUObject.Function", NONE + code)
+    asset, objects = _item("看板だ", "開けて")
+    script, functions = cooked.files()
+    files = {
+        ITEM: asset + objects,
+        "MyGame/Content/Code.uasset": script,
+        "MyGame/Content/Code.uexp": functions,
+    }
+    game = write_game(tmp_path / "game", {"MyGame-WindowsNoEditor.pak": hashed_pak(files)})
+    assert [unit.source for unit in UnrealAdapter("ja").extract(game)] == ["開けて"]
 
 
 def test_a_package_with_data_in_a_file_of_its_own_is_left(tmp_path: Path) -> None:
