@@ -29,12 +29,12 @@ Bokucho 是開源的遊戲翻譯工作台。它把遊戲裡的文字和圖片整
 |---|---|---|
 | KiriKiri / KAG（KiriKiri 2 / Z） | 未加密 `.xp3` 封包裡的 `.ks` 與 `.scn` 劇本與人名，以及選定資料夾裡的圖片 | 是 |
 | LiveMaker / LiveNovel | 打包或解包的遊戲、劇本、選項、變數顯示文字 | 是 |
-| Pixel Game Maker MV | `project.json` 的文字素材（加密或未加密），並替翻譯用到的遊戲字型補字 | 是 |
+| Pixel Game Maker MV | `project.json` 的文字素材（加密或未加密） | 是 |
 | RPG Maker MV / MZ | JSON 資料、事件文字、選項、plugin note tags | 是 | 
 | RPG Maker XP / VX / VX Ace | `.rxdata`、`.rvdata`、`.rvdata2` 資料，以及 `.rgssad`、`.rgss2a`、`.rgss3a` 封包 | 是 |
 | Ren'Py | 由官方 SDK 產生的 `game/tl/` 翻譯檔 | 否 |
 | Unity（Windows，Mono / IL2CPP） | TextAsset、MonoBehaviour、程式碼裡的字串，以及 `text_files` 指定的文字檔 | 是 |
-| Unreal Engine 4 / 5（Windows） | `Content/Paks` 裡的 `.locres` 文字；沒有來源語言的 `.locres` 時，改讀素材裡的可在地化文字與字串表。用 IoStore 的 UE 5.4 到 5.6 遊戲，還會讀標成不可翻譯的文字，以及介面、資料表與藍圖物件裡的非拉丁字母字串。支援 `.pak` 與 `.utoc` / `.ucas`、AES 加密、Zlib / Gzip / Zstd / Oodle 壓縮 | 否 |
+| Unreal Engine 4 / 5（Windows） | `Content/Paks` 裡的 `.locres` 文字，以及寫在素材裡的文字 | 否 |
 
 補丁檔名為 `<專案>-<來源語言>2<目標語言>-patcher.exe`，例如 `MyGame-ja2zh-tw-patcher.exe`。玩家把它放進遊戲資料夾執行即可。Unity 補丁套用時要連網，依遊戲的 Unity 版本下載 BepInEx 與 XUnity.AutoTranslator。
 
