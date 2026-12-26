@@ -588,6 +588,8 @@ def test_reextract_publish_install_restore(game, tmp_path):
     install_mount(game, patch)
     assert b"$plugins.unshift" in registry.read_bytes()
     script = (game / "js/plugins/Bokucho.js").read_text(encoding="utf-8")
+    assert "__BOKUCHO_" not in script
+    assert 'if (true) window.addEventListener("load", mount);' in script
     assert all(t in script for t in (r"\u7e7c\u7e8c", r"\u4f60\u597d", r"\u901f\u5ea6"))
     assert not restore_mount(game, patch)
     assert registry.read_bytes() == before

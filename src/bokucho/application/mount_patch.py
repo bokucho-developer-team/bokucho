@@ -73,9 +73,13 @@ def write_rpgmaker_mount(project: Project, destination: Path) -> bool:
     pictures = _copy_pictures(project.root / "out", base, destination)
     template = Path(__file__).resolve().parents[1] / "resources" / "patches" / "rpgmaker.js"
     script = template.read_text(encoding="utf-8")
-    values = {"__BOKUCHO_TRANSLATIONS__": translations, "__BOKUCHO_PICTURES__": pictures}
+    values = {
+        "__BOKUCHO_TRANSLATIONS__": translations,
+        "__BOKUCHO_PICTURES__": pictures,
+        "__BOKUCHO_LOADS_FIRST__": bool(extra),
+    }
     script = re.sub(
-        r"__BOKUCHO_(?:TRANSLATIONS|PICTURES)__",
+        r"__BOKUCHO_(?:TRANSLATIONS|PICTURES|LOADS_FIRST)__",
         lambda match: json.dumps(values[match[0]], ensure_ascii=True),
         script,
     )

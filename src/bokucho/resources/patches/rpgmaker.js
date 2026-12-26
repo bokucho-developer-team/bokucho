@@ -1,9 +1,14 @@
 /*:
  * @target MZ
- * @plugindesc Bokucho translation for RPG Maker MV/MZ. Load after other plugins.
+ * @plugindesc Bokucho translation for RPG Maker MV/MZ. Keep its place in the plugin list.
  * @help Translates matching database text in memory. Original data stays on disk.
  */
-(function () {
+(function (mount) {
+    // Plugin text makes this file load before the plugins it translates. One of them could then
+    // replace the functions wrapped here, so wrap them once all have run; the game starts later.
+    if (__BOKUCHO_LOADS_FIRST__) window.addEventListener("load", mount);
+    else mount();
+}(function () {
     "use strict";
     var translations = __BOKUCHO_TRANSLATIONS__;
     var pictures = __BOKUCHO_PICTURES__;
@@ -59,4 +64,4 @@
             return loadBitmap.apply(this, arguments);
         };
     }
-}());
+}));
