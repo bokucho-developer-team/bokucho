@@ -94,6 +94,9 @@ Upstream project and source information:
 - GenEi Antique: <https://okoneya.jp/font/genei-antique.html>
 - jf open huninn: <https://github.com/justfont/open-huninn-font>
 
+The GPL 3.0 text that covers Bokucho, pylivemaker and pyooz is `LICENSE`. A patch executable
+carries that file and this notice, and its window shows both.
+
 The complete SIL Open Font License text for Noto Sans TC, unmodified, is shipped as
 `licenses/Noto-Sans-CJK-OFL.txt`. The Python Software Foundation license is shipped as
 `licenses/Python-PSF-2.0.txt`. The Apache 2.0 texts for the PP-OCRv6 checkpoints and the
